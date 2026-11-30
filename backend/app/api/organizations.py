@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select, update, text
+from sqlalchemy import func, or_, select, update, text
 
 from app.api.dependencies import DB, require
 from app.core.permissions import effective_permissions
@@ -61,8 +61,13 @@ def list_organizations(db: DB, user: ReadUser, q: str = Query(default="", max_le
                        industry: str | None = Query(default=None, max_length=100), page: int = Query(default=1, ge=1),
                        page_size: int = Query(default=12, ge=1, le=100), sort: Literal["recent", "name"] = "recent"):
     query = scoped(select(Organization), user)
-    if q.strip():
-        query = query.where(Organization.name.icontains(q.strip(), autoescape=True))
+    # Each word may match a different field; SQL wildcard characters stay literal.
+    for keyword in q.split():
+        query = query.where(or_(*(field.icontains(keyword, autoescape=True) for field in (
+            Organization.name, Organization.industry, Organization.notes,
+            Organization.country, Organization.city, Organization.address,
+            Organization.email, Organization.phone, Organization.website,
+        ))))
     if classification:
         query = query.where(Organization.classifications.any(Classification.name == classification))
     if country:

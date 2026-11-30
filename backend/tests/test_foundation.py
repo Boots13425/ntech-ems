@@ -88,6 +88,28 @@ def test_organization_lifecycle_filters_and_real_dashboard(client):
         assert db.scalar(select(AuditEvent).where(AuditEvent.action == "organization.archived")) is not None
 
 
+def test_organization_keyword_search(client):
+    authenticate(client)
+    matched = org(client, name="Acme Services", industry="Technology", notes="Network security consulting", city="Douala").json()
+    org(client, name="Other Business", industry="Retail")
+    org(client, name="Literal 100%_ Company")
+    for keyword in ("SECURITY", "tech", "security technology", "  security   Douala ", "Acme"):
+        result = client.get("/api/organizations", params={"q": keyword}).json()
+        assert result["total"] == 1
+        assert result["items"][0]["id"] == matched["id"]
+    assert client.get("/api/organizations", params={"q": "%_"}).json()["total"] == 1
+    assert client.get("/api/organizations", params={"q": "security retail"}).json()["total"] == 0
+    assert client.get("/api/organizations", params={"q": "security", "industry": "Retail"}).json()["total"] == 0
+    assert client.get("/api/organizations", params={"q": "   "}).json()["total"] == 3
+    post(client, "/auth/logout")
+    authenticate(client, "searchstaff@example.org", "Staff", ["Business Development"])
+    assert client.get("/api/organizations?q=security").json()["total"] == 0
+    owned = org(client, name="Owned Company", notes="Security").json()
+    assert client.get("/api/organizations?q=security").json()["total"] == 1
+    assert post(client, f"/organizations/{owned['id']}", method="delete").status_code == 204
+    assert client.get("/api/organizations?q=security").json()["total"] == 0
+
+
 def test_contacts_edit_delete_primary_and_duplicates(client):
     authenticate(client)
     oid = org(client).json()["id"]
