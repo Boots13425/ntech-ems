@@ -149,6 +149,7 @@ class Organization(Entity, Base):
     name: Mapped[str] = mapped_column(String(180))
     normalized_name: Mapped[str] = mapped_column(String(180), unique=True)
     industry: Mapped[str | None] = mapped_column(String(100), index=True)
+    specialty: Mapped[str | None] = mapped_column(String(2000))
     country: Mapped[str] = mapped_column(String(100), default="Cameroon", index=True)
     city: Mapped[str | None] = mapped_column(String(100))
     email: Mapped[str | None] = mapped_column(String(254))

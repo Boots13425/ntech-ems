@@ -14,7 +14,7 @@ def contact_json(contact):
 
 
 def organization_json(org, detail=False):
-    result = {key: getattr(org, key) for key in ["id", "name", "industry", "country", "city", "email", "phone", "website", "address", "owner_id", "created_by_id", "created_at", "updated_at"]}
+    result = {key: getattr(org, key) for key in ["id", "name", "industry", "specialty", "country", "city", "email", "phone", "website", "address", "owner_id", "created_by_id", "created_at", "updated_at"]}
     result.update(classifications=[c.name for c in org.classifications], contact_count=len(org.contacts))
     if detail:
         result.update(notes=org.notes, contacts=[contact_json(c) for c in sorted(org.contacts, key=lambda c: (not c.is_primary, c.full_name))])

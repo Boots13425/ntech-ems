@@ -35,6 +35,7 @@ ClassificationName = Literal["prospect", "customer", "partner", "supplier"]
 class OrganizationInput(Input):
     name: str = Field(min_length=2, max_length=180)
     industry: str | None = Field(default=None, max_length=100)
+    specialty: str | None = Field(default=None, max_length=2000)
     country: str = Field(default="Cameroon", min_length=2, max_length=100)
     city: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = None

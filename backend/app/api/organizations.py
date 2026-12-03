@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_, select, update, text
 
 from app.api.dependencies import DB, require
+from app.core.industries import INDUSTRIES
 from app.core.permissions import effective_permissions
 from app.core.security import audit
 from app.models import AuditEvent, Classification, Contact, Organization, PartnerProfile, User
@@ -34,6 +35,17 @@ def get_organization(db, user, organization_id):
 
 def apply_organization(db, user, org, data):
     values = data.model_dump(exclude={"classifications", "owner_id"})
+    # Legacy values may be retained on their own record, but never introduced elsewhere.
+    industry = data.industry or None
+    if industry and industry not in INDUSTRIES and (not org.id or industry != org.industry):
+        raise HTTPException(422, "Choose an industry from the list; put additional detail in Specialty / description")
+    values["industry"] = industry
+    # Older clients do not know this field; do not erase it during an edit.
+    if "specialty" not in data.model_fields_set:
+        values.pop("specialty", None)
+    if org.industry and org.industry not in INDUSTRIES and industry != org.industry:
+        if not values.get("specialty") and not org.specialty:
+            values["specialty"] = org.industry
     values["website"] = str(data.website) if data.website else None
     values["email"] = str(data.email).casefold() if data.email else None
     for key, value in values.items():
@@ -59,15 +71,17 @@ def apply_organization(db, user, org, data):
 def list_organizations(db: DB, user: ReadUser, q: str = Query(default="", max_length=180),
                        classification: ClassificationName | None = None, country: str | None = Query(default=None, max_length=100),
                        industry: str | None = Query(default=None, max_length=100), page: int = Query(default=1, ge=1),
-                       page_size: int = Query(default=12, ge=1, le=100), sort: Literal["recent", "name"] = "recent"):
+                       industry_review: bool = False, page_size: int = Query(default=12, ge=1, le=100), sort: Literal["recent", "name"] = "recent"):
     query = scoped(select(Organization), user)
     # Each word may match a different field; SQL wildcard characters stay literal.
     for keyword in q.split():
         query = query.where(or_(*(field.icontains(keyword, autoescape=True) for field in (
-            Organization.name, Organization.industry, Organization.notes,
+            Organization.name, Organization.industry, Organization.specialty, Organization.notes,
             Organization.country, Organization.city, Organization.address,
             Organization.email, Organization.phone, Organization.website,
         ))))
+    if industry_review:
+        query = query.where(or_(Organization.industry.is_(None), Organization.industry.not_in(INDUSTRIES)))
     if classification:
         query = query.where(Organization.classifications.any(Classification.name == classification))
     if country:
@@ -82,7 +96,7 @@ def list_organizations(db: DB, user: ReadUser, q: str = Query(default="", max_le
 
 @router.get("/filters")
 def filters(db: DB, user: ReadUser):
-    return {"countries": list(db.scalars(scoped(select(Organization.country).distinct(), user).order_by(Organization.country))),
+    return {"industry_options": INDUSTRIES, "countries": list(db.scalars(scoped(select(Organization.country).distinct(), user).order_by(Organization.country))),
             "industries": list(db.scalars(scoped(select(Organization.industry).where(Organization.industry.is_not(None)).distinct(), user).order_by(Organization.industry)))}
 
 
@@ -106,8 +120,10 @@ def organization_detail(organization_id: UUID, db: DB, user: ReadUser):
 def edit_organization(organization_id: UUID, data: OrganizationInput, db: DB, user: WriteUser):
     db.execute(text('SELECT pg_advisory_xact_lock(98171623)'))
     org = get_organization(db, user, organization_id)
+    previous = {"industry": org.industry, "specialty": org.specialty}
     apply_organization(db, user, org, data)
-    audit(db, user, "organization.updated", "organization", org.id, org.id, name=org.name)
+    audit(db, user, "organization.updated", "organization", org.id, org.id, name=org.name,
+          industry_before=previous, industry_after={"industry": org.industry, "specialty": org.specialty})
     db.commit()
     return organization_json(org, detail=True)
 

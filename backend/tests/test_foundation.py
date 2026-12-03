@@ -236,3 +236,66 @@ def test_generated_staff_password_sign_in_and_required_change(client):
     assert client.get("/api/dashboard").status_code == 403
     assert post(client, "/auth/password", {"current_password": password, "new_password": "My chosen replacement password!"}).status_code == 200
     assert client.get("/api/dashboard").status_code == 200
+
+
+def test_industry_choices_specialty_and_legacy_review(client):
+    from uuid import UUID
+    authenticate(client)
+    choices = client.get("/api/organizations/filters").json()["industry_options"]
+    assert {"Hospital", "Banking", "School", "University", "Technology", "Law"} <= set(choices)
+    created = org(client, industry="Hospital", specialty="Health center for cardiology").json()
+    oid = created["id"]
+    assert created["specialty"] == "Health center for cardiology"
+    assert client.get("/api/organizations?industry=Hospital&q=cardiology").json()["total"] == 1
+    assert org(client, name="Invalid sector", industry="Free text sector").status_code == 422
+    assert org(client, name="Too long", specialty="x" * 2001).status_code == 422
+    # Emulate an existing pre-upgrade record, with its original ID and relationships.
+    with SessionLocal() as db:
+        record = db.get(Organization, UUID(oid))
+        record.industry = "Specialist cardiac clinic"
+        record.specialty = None
+        db.commit()
+    assert client.get("/api/organizations?industry_review=true").json()["total"] == 1
+    assert "Specialist cardiac clinic" in client.get("/api/organizations/filters").json()["industries"]
+    payload = {"name": created["name"], "industry": "Specialist cardiac clinic"}
+    assert post(client, f"/organizations/{oid}", payload, method="put").status_code == 200
+    assert org(client, name="Copied legacy", industry="Specialist cardiac clinic").status_code == 422
+    payload["industry"] = "Hospital"
+    updated = post(client, f"/organizations/{oid}", payload, method="put").json()
+    assert updated["id"] == oid
+    assert updated["specialty"] == "Specialist cardiac clinic"
+    assert client.get("/api/organizations?industry_review=true").json()["total"] == 0
+    # An older client that omits specialty must not erase the saved value.
+    assert post(client, f"/organizations/{oid}", payload, method="put").json()["specialty"] == "Specialist cardiac clinic"
+    activity = client.get(f"/api/organizations/{oid}/activity").json()
+    assert any(a["details"].get("industry_before", {}).get("industry") == "Specialist cardiac clinic" for a in activity)
+    post(client, "/auth/logout")
+    authenticate(client, "industry-staff@example.org", "Staff", ["Business Development"])
+    assert client.get("/api/organizations?industry=Hospital").json()["total"] == 0
+    assert "Hospital" not in client.get("/api/organizations/filters").json()["industries"]
+
+
+def test_specialty_migration_preserves_existing_records(client):
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import text
+    from app.db.session import engine
+    authenticate(client)
+    existing = org(client, industry="Technology", notes="Keep notes").json()
+    contact = post(client, f"/organizations/{existing['id']}/contacts", {"full_name": "Existing Contact"}).json()
+    config = Config("alembic.ini")
+    command.downgrade(config, "0008_opportunity_logbook")
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("UPDATE organizations SET industry = 'Legacy custom wording'"))
+        command.upgrade(config, "head")
+        detail = client.get(f"/api/organizations/{existing['id']}").json()
+        assert detail["industry"] == "Legacy custom wording"
+        assert detail["specialty"] is None
+        assert detail["notes"] == "Keep notes"
+        assert detail["owner_id"] == existing["owner_id"]
+        assert detail["classifications"] == existing["classifications"]
+        assert detail["contacts"][0]["id"] == contact["id"]
+        assert client.get("/api/organizations").json()["total"] == 1
+    finally:
+        command.upgrade(config, "head")
