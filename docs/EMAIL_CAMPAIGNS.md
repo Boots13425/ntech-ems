@@ -1,6 +1,6 @@
 # Email campaigns
 
-The module uses the existing staff accounts, organization contacts, permissions, audit history and CEO email settings. All messages are plain text. No attachment processing or HTML execution is enabled.
+The module uses the existing staff accounts, organization contacts, permissions, audit history and CEO email settings. Messages support downloadable files, inline images and clickable HTTP(S) links. User text is escaped when generating the HTML email; a plain-text version is retained.
 
 ## Operation
 
@@ -30,3 +30,20 @@ Staff with `campaigns.read` can view the company campaign overview, details and 
 From `backend`, run `.venv\Scripts\python.exe -m pytest -q` against the guarded `TEST_DATABASE_URL`. Campaign delivery tests inject mocked SMTP/IMAP; they do not contact real recipients. Browser verification uses `scripts/check_e2e.py` and an isolated local SMTP sink. Never use a real campaign as a delivery test without explicit authorization.
 
 Migrations do not send mail. Starting the API starts processing automatically and resumes eligible jobs from already-launched campaigns. Approved campaigns are not sent until explicitly launched. Automated tests disable automatic processing unless the test explicitly starts it with mocked transports.
+
+## Files, images and links
+
+In a template, initial message or individual follow-up, use **Attach files**. Uploaded files appear by name and can be downloaded or removed before saving. For images, check **Show inside email** to display the image below the message. Leave it unchecked to send it as a downloadable attachment. To include a link, type or paste a complete HTTP(S) URL directly into the message.
+
+- Supported files: PNG, JPEG, GIF, WebP, PDF, DOCX, XLSX, PPTX, TXT and CSV.
+- Up to 10 files per message, 5 MB per file and 10 MB total before email encoding. The provider may impose a lower message-size limit.
+- Each follow-up has its own selection; it does not automatically repeat the initial message's attachments.
+- Templates copy file selections into a campaign. Later template edits do not change that campaign. Campaign edits reset approval, including file selection and inline-image changes.
+- Campaign details show the files and inline images for review before approval. Conversation history retains the queued message's selection.
+- Files are immutable database records and are included in database backups. Removing a selection does not delete the stored file. Abandoned uploads are retained; automatic cleanup is not implemented.
+- Downloads require a signed-in user with campaign permission. Unpublished uploads are private to their uploader; files in saved templates or campaigns follow the existing shared campaign-read access.
+- Inline images are embedded in the email. Display still depends on the recipient's email client. Incoming reply attachments are not imported by this update.
+
+### Updating an installation
+
+Apply migration `0010_email_attachments` with `alembic upgrade head`, rebuild the frontend, and restart the API and any separately configured campaign worker. Existing messages receive empty attachment lists; existing records are retained. The Nginx template now permits 6 MB requests so a 5 MB upload reaches the API; apply that setting to the installed configuration, validate it with `nginx -t`, and reload Nginx. No new Python or JavaScript dependency is required.

@@ -216,7 +216,9 @@ def deliver(config, job, recipient, parent):
         if parent:
             message['In-Reply-To'] = parent.message_id
             message['References'] = parent.message_id
-        message.set_content(job.body)
+        from sqlalchemy.orm import object_session
+        from app.services.email_attachments import compose
+        compose(message, job, object_session(job))
         submitting = True
         rejected = smtp.send_message(message, from_addr=config.sender_email, to_addrs=[recipient.email])
         if rejected:

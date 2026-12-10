@@ -65,7 +65,7 @@ test('secure sign-in → MFA → organization/contact workflow → mobile → sa
   await page.getByRole('link', { name: 'Templates', exact: true }).click()
   await page.getByLabel('Name', { exact: true }).fill('Browser partnership template')
   await page.getByLabel('Subject', { exact: true }).fill('Partnership with {{company_name}}')
-  await page.getByLabel('Plain-text message', { exact: true }).fill('Hello {{contact_name}}, let us discuss a partnership.')
+  await page.getByLabel('Message', { exact: true }).fill('Hello {{contact_name}}, let us discuss a partnership.')
   await page.getByRole('button', { name: 'Save template', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Browser partnership template' })).toBeVisible()
   await page.getByRole('link', { name: 'Campaigns', exact: true }).click()

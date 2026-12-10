@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Table, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Table, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -212,12 +212,21 @@ class AuditEvent(Entity, Base):
     __table_args__ = (Index("ix_audit_org_time", "organization_id", "created_at"),)
 
 
+class EmailAttachment(Entity, Base):
+    __tablename__ = "email_attachments"
+    name: Mapped[str] = mapped_column(String(180))
+    content_type: Mapped[str] = mapped_column(String(120))
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
+
+
 class EmailTemplate(Entity, Base):
     __tablename__ = "email_templates"
     name: Mapped[str] = mapped_column(String(150))
     category: Mapped[str] = mapped_column(String(60))
     subject: Mapped[str] = mapped_column(String(500))
     body: Mapped[str] = mapped_column(Text)
+    attachments: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="active")
 
@@ -231,6 +240,7 @@ class EmailCampaign(Entity, Base):
     owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
     subject: Mapped[str] = mapped_column(String(500))
     body: Mapped[str] = mapped_column(Text)
+    attachments: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     steps: Mapped[list] = mapped_column(JSONB, default=list)
     status: Mapped[str] = mapped_column(String(25), default="draft", index=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -269,6 +279,7 @@ class OutboundEmail(Entity, Base):
     step: Mapped[int] = mapped_column(Integer)
     subject: Mapped[str] = mapped_column(String(500))
     body: Mapped[str] = mapped_column(Text)
+    attachments: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")
     message_id: Mapped[str] = mapped_column(String(255), unique=True)
     status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

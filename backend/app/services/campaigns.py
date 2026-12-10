@@ -17,8 +17,17 @@ VARIABLES = ('contact_name', 'contact_position', 'company_name', 'industry', 'co
              'sender_name', 'sender_title', 'company_website')
 
 
+class AttachmentInput(BaseModel):
+    id: UUID
+    inline: bool = False
+    name: str = ''
+    size: int = 0
+    content_type: str = ''
+
+
 class Content(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    attachments: list[AttachmentInput] = Field(default_factory=list, max_length=10)
     subject: str = Field(min_length=1, max_length=500)
     body: str = Field(min_length=1, max_length=50000)
 
@@ -119,14 +128,14 @@ def sender_configuration(db):
 
 
 def queue_message(db, campaign, recipient, step, due_at):
-    content = dict(subject=campaign.subject, body=campaign.body) if step == 0 else campaign.steps[step-1]
+    content = dict(subject=campaign.subject, body=campaign.body, attachments=campaign.attachments) if step == 0 else campaign.steps[step-1]
     subject, missing_subject = render(content['subject'], recipient.variables)
     body, missing_body = render(content['body'], recipient.variables)
     if missing_subject or missing_body:
         raise HTTPException(422, 'Unresolved personalization prevents scheduling')
     # Reply-based opt-out works without exposing a public endpoint or bearer token.
     body += '\n\nTo stop further outreach, reply with "unsubscribe".'
-    message = OutboundEmail(recipient_id=recipient.id, step=step, subject=subject, body=body,
+    message = OutboundEmail(attachments=content.get('attachments', []), recipient_id=recipient.id, step=step, subject=subject, body=body,
                             message_id=make_msgid(domain=campaign.sender_email.split('@')[-1]), due_at=due_at)
     db.add(message)
     return message

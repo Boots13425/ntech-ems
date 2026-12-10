@@ -41,6 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lan', action='store_true', help='Exercise the LAN launcher and detected network address')
     parser.add_argument('--backups', action='store_true', help='Exercise backup creation, download and CEO access')
+    parser.add_argument('--attachments', action='store_true', help='Exercise campaign files, inline images and links')
     args = parser.parse_args()
     base_url = 'http://127.0.0.1:4173'
     if args.lan:
@@ -105,9 +106,9 @@ def main():
                 wait_ready(base_url, frontend)
             with smtp_sink() as smtp:
                 environment["E2E_SMTP_PORT"] = str(smtp.server_address[1])
-                specs = ['backups.spec.ts'] if args.backups else ['foundation.spec.ts', 'staff-copy.spec.ts']
+                specs = ['attachments.spec.ts'] if args.attachments else ['backups.spec.ts'] if args.backups else ['foundation.spec.ts', 'staff-copy.spec.ts']
                 result = subprocess.run(["node", str(root / "frontend/node_modules/@playwright/test/cli.js"), "test", *specs, "--reporter=line"], cwd=root / "frontend", env=environment)
-                if result.returncode == 0 and not args.backups and not any(b"NTECH EMS test email" in message for message in smtp.messages):
+                if result.returncode == 0 and not args.backups and not args.attachments and not any(b"NTECH EMS test email" in message for message in smtp.messages):
                     raise RuntimeError("Browser email test did not reach the local SMTP sink")
                 return result.returncode
     finally:

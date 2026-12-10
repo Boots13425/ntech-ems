@@ -2,7 +2,12 @@ from typing import Annotated, Literal
 from uuid import UUID
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
+from pathlib import Path
+from urllib.parse import quote
+
+from app.services.email_attachments import MAX_FILE, TYPES, metadata, accessible, normalize
 from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy import select, delete, func, text
 
@@ -10,7 +15,7 @@ from app.api.dependencies import DB, require
 from app.api.organizations import get_organization, scoped
 from app.core.permissions import effective_permissions
 from app.core.security import audit
-from app.models import (EmailTemplate, EmailCampaign, CampaignRecipient, CampaignApproval, OutboundEmail,
+from app.models import (EmailAttachment, EmailTemplate, EmailCampaign, CampaignRecipient, CampaignApproval, OutboundEmail,
                         Opportunity, OpportunitySource, InboundEmail, EmailSuppression, MailboxSyncState, CampaignWorkerState, Contact, Organization, User, utcnow)
 from app.services.opportunities import get_opportunity, scope as opportunity_scope
 from app.services.notifications import campaign_event
@@ -59,6 +64,49 @@ def summary(db, row):
     return result
 
 
+@router.post('/attachments', status_code=201)
+async def upload_attachment(request: Request, db: DB, actor: Actor, name: str = Query(min_length=1, max_length=180)):
+    if any(ord(c) < 32 for c in name) or '/' in name or '\\' in name:
+        raise HTTPException(422, 'Use a filename without paths or control characters')
+    content_type = TYPES.get(Path(name).suffix.lower())
+    if not content_type:
+        raise HTTPException(422, 'Choose an image, PDF, Office document, text or CSV file')
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > MAX_FILE:
+            raise HTTPException(413, 'Each file must be no larger than 5 MB')
+    if not data:
+        raise HTTPException(422, 'Empty files cannot be attached')
+    signatures = {'image/png': data.startswith(b'\x89PNG\r\n\x1a\n'),
+        'image/jpeg': data.startswith(b'\xff\xd8\xff'), 'image/gif': data[:6] in (b'GIF87a', b'GIF89a'),
+        'image/webp': data[:4] == b'RIFF' and data[8:12] == b'WEBP'}
+    if content_type in signatures and not signatures[content_type]:
+        raise HTTPException(422, 'The file contents do not match the image type')
+    row = EmailAttachment(name=name, content_type=content_type, data=bytes(data), creator_id=actor.id)
+    db.add(row); db.flush()
+    audit(db, actor, 'email_attachment.uploaded', 'email_attachment', row.id)
+    db.commit()
+    return metadata(row)
+
+
+@router.get('/attachments/{id}')
+def download_attachment(id: UUID, db: DB, actor: Actor, inline: bool = False):
+    row = accessible(db, actor, id)
+    disposition = 'inline' if inline and row.content_type.startswith('image/') else 'attachment'
+    return Response(row.data, media_type=row.content_type, headers={
+        'Content-Disposition': f"{disposition}; filename*=UTF-8''{quote(row.name)}",
+        'Content-Security-Policy': "default-src 'none'; sandbox"})
+
+
+def content_data(db, actor, data):
+    values = data.model_dump(mode='json')
+    values['attachments'] = normalize(db, actor, values['attachments'])
+    for step in values.get('steps', []):
+        step['attachments'] = normalize(db, actor, step['attachments'])
+    return values
+
+
 @router.get('/templates')
 def templates(db: DB, actor: Actor):
     return [record(t) for t in db.scalars(select(EmailTemplate).order_by(EmailTemplate.updated_at.desc()))]
@@ -66,7 +114,7 @@ def templates(db: DB, actor: Actor):
 
 @router.post('/templates', status_code=201)
 def create_template(data: TemplateInput, db: DB, actor: Actor):
-    row = EmailTemplate(**data.model_dump(), creator_id=actor.id)
+    row = EmailTemplate(**content_data(db, actor, data), creator_id=actor.id)
     db.add(row); db.flush()
     audit(db, actor, 'template.created', 'email_template', row.id)
     db.commit()
@@ -78,7 +126,7 @@ def edit_template(id: UUID, data: TemplateInput, db: DB, actor: Actor):
     row = db.get(EmailTemplate, id)
     if not row or (not manager(actor) and row.creator_id != actor.id):
         raise HTTPException(404, 'Template not found')
-    for key, value in data.model_dump().items():
+    for key, value in content_data(db, actor, data).items():
         setattr(row, key, value)
     audit(db, actor, 'template.updated', 'email_template', row.id)
     db.commit()
@@ -185,7 +233,11 @@ def apply_campaign(db, actor, row, data):
         selected.append(contact)
     if len({c.email.lower() for c in selected}) != len(selected):
         raise HTTPException(422, 'Choose only one contact per email address')
-    for key, value in data.model_dump(exclude={'contact_ids', 'version'}).items():
+    values = content_data(db, actor, data)
+    values['opportunity_id'] = data.opportunity_id
+    for key, value in values.items():
+        if key in ('contact_ids', 'version'):
+            continue
         setattr(row, key, value)
     row.status, row.approved_version = 'draft', None
     db.flush()
