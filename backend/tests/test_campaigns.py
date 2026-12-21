@@ -461,3 +461,76 @@ def test_gmail_outgoing_thread_messages_do_not_count_as_replies(client):
         ingest(db, sent_copy.as_bytes(), 'gmail-sent-copy', 'sender@example.org'); db.commit()
         assert db.scalar(select(func.count()).select_from(InboundEmail)) == 0
         assert not db.scalar(select(CampaignRecipient)).stopped
+
+
+def test_organization_recipient_delivery_followup_and_reply(client):
+    _, payload, contact, org = setup(client)
+    with SessionLocal() as db:
+        db.get(Organization, UUID(org['id'])).email = 'general@example.org'
+        db.commit()
+    payload.update(contact_ids=[], organization_ids=[org['id']])
+    result = post(client, '/campaigns', payload)
+    assert result.status_code == 201, result.text
+    campaign = result.json()
+    detail = client.get(f"/api/campaigns/{campaign['id']}").json()
+    recipient = detail['recipients'][0]
+    assert recipient['recipient_type'] == 'organization' and recipient['contact_id'] is None
+    assert recipient['email'] == 'general@example.org'
+    preview = post(client, '/campaigns/preview', dict(organization_id=org['id'], subject=payload['subject'], body=payload['body'])).json()
+    assert preview['missing'] == [] and org['name'] in preview['body']
+    assert client.get('/api/campaigns/contacts').json()[0]['email'] == 'general@example.org'
+    launch(client, campaign)
+    assert work().called
+    with SessionLocal() as db:
+        first, followup = db.scalars(select(OutboundEmail).order_by(OutboundEmail.step)).all()
+        assert first.status == 'accepted' and followup.status == 'queued'
+        reply = EmailMessage()
+        reply['From'], reply['To'] = 'general@example.org', 'sender@example.org'
+        reply['Message-ID'], reply['In-Reply-To'] = '<general-reply@example.org>', first.message_id
+        reply.set_content('Please contact us')
+        ingest(db, reply.as_bytes(), 'general-reply'); db.commit()
+        assert db.get(OutboundEmail, followup.id).status == 'cancelled'
+
+
+def test_organization_recipient_validation_and_changes(client):
+    _, payload, contact, org = setup(client, steps=False)
+    payload.update(contact_ids=[], organization_ids=[org['id']])
+    assert post(client, '/campaigns', payload).status_code == 422
+    with SessionLocal() as db:
+        db.get(Organization, UUID(org['id'])).email = contact['email']
+        db.commit()
+    assert post(client, '/campaigns', {**payload, 'contact_ids': [contact['id']]}).status_code == 422
+    assert post(client, '/campaigns', {**payload, 'organization_ids': [org['id'], org['id']]}).status_code == 422
+    assert post(client, '/campaigns', {**payload, 'organization_ids': []}).status_code == 422
+    c = post(client, '/campaigns', payload).json()
+    launch(client, c)
+    with SessionLocal() as db:
+        db.get(Organization, UUID(org['id'])).email = 'changed@example.org'
+        db.commit()
+    assert not work().called
+    assert act(client, post(client, '/campaigns', payload).json(), 'submit').status_code == 200
+
+
+def test_organization_recipient_scope_and_personalization(client):
+    _, payload, _, org = setup(client, role='Staff', steps=False)
+    with SessionLocal() as db:
+        db.get(Organization, UUID(org['id'])).email = 'general@example.org'
+        db.commit()
+    payload.update(contact_ids=[], organization_ids=[org['id']], body='{{contact_position}}')
+    c = post(client, '/campaigns', payload).json()
+    assert act(client, c, 'submit').status_code == 422
+    authenticate(client, email='other@example.org', role='Staff', responsibilities=['Sales and Outreach'])
+    assert post(client, '/campaigns', payload).status_code == 404
+    assert post(client, '/campaigns/preview', dict(organization_id=org['id'], subject='Hello', body='Hello')).status_code == 404
+
+
+def test_fixed_company_signature_preview_and_queue(client):
+    signature = 'Enterprise Network Technology (ETS.NTECH)\n+237 2 22 31 93 96 | +237 6 58 26 45 63'
+    assert render('{{ets.ntech}}', {}) == (signature, [])
+    assert render('{{ets.ntech}}', {'ets.ntech': 'override'}) == (signature, [])
+    campaign, payload, contact, _ = setup(client, body='Regards\n{{ets.ntech}}')
+    preview = post(client, '/campaigns/preview', dict(contact_id=contact['id'], subject='Hello', body=payload['body'])).json()
+    assert preview['body'] == 'Regards\n' + signature and preview['missing'] == []
+    launch(client, campaign)
+    with SessionLocal() as db:
+        assert signature in db.scalar(select(OutboundEmail)).body

@@ -22,15 +22,42 @@ test('template files and inline images persist into campaign and follow-up revie
 
   const csrf = (await context.cookies()).find(c => c.name === 'ntech_csrf')!.value
   const headers = { 'X-CSRF-Token': csrf, Origin: process.env.E2E_BASE_URL! }
-  const org = await page.request.post('/api/organizations', { headers, data: { name: 'Attachment Organization', country: 'Cameroon', classifications: ['prospect'] } })
+  const org = await page.request.post('/api/organizations', { headers, data: { name: 'Attachment Organization', email: 'general@example.org', country: 'Cameroon', classifications: ['prospect'] } })
   expect(org.ok()).toBeTruthy()
   const orgId = (await org.json()).id
   expect((await page.request.post(`/api/organizations/${orgId}/contacts`, { headers, data: { full_name: 'Attachment Contact', email: 'attachments@example.org', is_primary: true } })).ok()).toBeTruthy()
+  for (let i = 0; i < 18; i++) {
+    const response = await page.request.post('/api/organizations', { headers, data: { name: `Scroll Organization ${String(i).padStart(2, '0')}`, email: `scroll${i}@example.org`, country: 'Cameroon', classifications: ['prospect'] } })
+    expect(response.ok()).toBeTruthy()
+    if (i === 17) {
+      const last = await response.json()
+      expect((await page.request.post(`/api/organizations/${last.id}/contacts`, { headers, data: { full_name: 'Scroll Contact', email: 'scroll-contact@example.org' } })).ok()).toBeTruthy()
+    }
+  }
   await page.getByRole('link', { name: 'Email campaigns', exact: true }).click()
   await page.getByRole('link', { name: 'Templates', exact: true }).click()
   await page.getByLabel('Name', { exact: true }).fill('Files template')
-  await page.getByLabel('Subject', { exact: true }).fill('Hello {{company_name}}')
-  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Hello {{contact_name}}\nhttps://example.org/brochure')
+  const subject = page.getByLabel('Subject', { exact: true })
+  const body = page.getByRole('textbox', { name: 'Message', exact: true })
+  const variable = page.getByLabel('Insert variable', { exact: true })
+  await subject.fill('Hello  team')
+  await subject.press('Home')
+  for (let i = 0; i < 6; i++) await subject.press('ArrowRight')
+  await variable.selectOption('company_name')
+  await expect(subject).toHaveValue('Hello {{company_name}} team')
+  await expect(subject).toBeFocused()
+  expect(await subject.evaluate(el => (el as HTMLInputElement).selectionStart)).toBe(22)
+  await body.fill('Hello NAME\nhttps://example.org/brochure')
+  await body.evaluate(el => { el.focus(); (el as HTMLTextAreaElement).setSelectionRange(6, 10) })
+  await variable.selectOption('contact_name')
+  await expect(body).toHaveValue('Hello {{contact_name}}\nhttps://example.org/brochure')
+  await expect(body).toBeFocused()
+  await body.press('Control+End')
+  await body.press('Enter')
+  await variable.selectOption('ets.ntech')
+  await expect(body).toHaveValue('Hello {{contact_name}}\nhttps://example.org/brochure\n{{ets.ntech}}')
+  await variable.selectOption('sender_name')
+  await expect(body).toHaveValue('Hello {{contact_name}}\nhttps://example.org/brochure\n{{ets.ntech}}{{sender_name}}')
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPioAAAAASUVORK5CYII=', 'base64')
   await page.getByLabel('Attach files', { exact: true }).setInputFiles([
     { name: 'photo.png', mimeType: 'image/png', buffer: png },
@@ -44,7 +71,21 @@ test('template files and inline images persist into campaign and follow-up revie
   await page.getByRole('link', { name: 'Campaigns', exact: true }).click()
   await page.getByRole('link', { name: 'Create campaign', exact: true }).click()
   await page.getByLabel('Campaign name', { exact: true }).fill('Files campaign')
+  const list = page.getByLabel('Recipient list', { exact: true })
+  await list.evaluate(el => { el.scrollTop = el.scrollHeight })
+  const scrollBefore = await list.evaluate(el => el.scrollTop)
+  await page.getByRole('checkbox', { name: /Scroll Contact/ }).check()
+  expect(await list.evaluate(el => el.scrollTop)).toBe(scrollBefore)
+  await page.getByRole('checkbox', { name: /Scroll Contact/ }).uncheck()
+  expect(await list.evaluate(el => el.scrollTop)).toBe(scrollBefore)
+  await page.getByRole('checkbox', { name: 'Scroll Organization 17', exact: true }).check()
+  expect(await list.evaluate(el => el.scrollTop)).toBe(scrollBefore)
+  await page.getByRole('checkbox', { name: 'Scroll Organization 17', exact: true }).uncheck()
+  expect(await list.evaluate(el => el.scrollTop)).toBe(scrollBefore)
   await page.getByRole('checkbox', { name: 'Attachment Organization', exact: true }).check()
+  await page.getByRole('checkbox', { name: /Attachment Contact/ }).check()
+  await expect(page.getByRole('heading', { name: '2. Recipients (2 selected)' })).toBeVisible()
+
   await page.getByLabel('Use template').selectOption({ label: 'Files template' })
   await expect(page.getByAltText('photo.png')).toBeVisible()
   await page.getByRole('checkbox', { name: 'Enable follow-ups when no response is received' }).check()

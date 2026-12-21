@@ -5,16 +5,17 @@ from email.utils import make_msgid
 from email_validator import validate_email, EmailNotValidError
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from typing import Literal
 from uuid import UUID
 from sqlalchemy import select, update
 
 from app.models import (EmailCampaign, CampaignRecipient, OutboundEmail, EmailSuppression,
-                        EmailConfiguration, Contact, User, utcnow)
+                        EmailConfiguration, Contact, Organization, User, utcnow)
 
+FIXED_VARIABLES = {'ets.ntech': 'Enterprise Network Technology (ETS.NTECH)\n+237 2 22 31 93 96 | +237 6 58 26 45 63'}
 VARIABLES = ('contact_name', 'contact_position', 'company_name', 'industry', 'country',
-             'sender_name', 'sender_title', 'company_website')
+             'sender_name', 'sender_title', 'company_website', *FIXED_VARIABLES)
 
 
 class AttachmentInput(BaseModel):
@@ -54,16 +55,23 @@ class CampaignInput(Content):
     name: str = Field(min_length=1, max_length=150)
     objective: Literal['Partnership', 'Customer Acquisition', 'General Outreach']
     description: str = Field(default='', max_length=5000)
-    contact_ids: list[UUID] = Field(min_length=1, max_length=500)
+    contact_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    organization_ids: list[UUID] = Field(default_factory=list, max_length=500)
     steps: list[Step] = Field(default_factory=list, max_length=3)
     version: int | None = None
+
+    @model_validator(mode='after')
+    def recipient_count(self):
+        if not 1 <= len(self.contact_ids) + len(self.organization_ids) <= 500:
+            raise ValueError('Select between 1 and 500 recipients')
+        return self
 
 
 def render(value, variables):
     missing = set()
     def replace(match):
         key = match.group(1).strip()
-        result = variables.get(key) if key in VARIABLES else None
+        result = FIXED_VARIABLES.get(key, variables.get(key)) if key in VARIABLES else None
         if not result:
             missing.add(key)
             return match.group(0)
@@ -74,9 +82,9 @@ def render(value, variables):
     return rendered, sorted(missing)
 
 
-def variables_for(contact, sender):
-    org = contact.organization
-    return dict(contact_name=contact.full_name, contact_position=contact.job_title,
+def variables_for(contact, sender, organization=None):
+    org = contact.organization if contact else organization
+    return dict(contact_name=contact.full_name if contact else org.name, contact_position=contact.job_title if contact else None,
                 company_name=org.name, industry=org.industry, country=org.country,
                 company_website=org.website, sender_name=sender.full_name,
                 sender_title=', '.join(r.name for r in sender.responsibilities) or ', '.join(r.name for r in sender.roles))
@@ -98,16 +106,24 @@ def valid_address(email):
         return False
 
 
+def recipient_available(db, recipient):
+    if recipient.recipient_type == 'organization':
+        org = db.get(Organization, recipient.organization_id)
+        return bool(org and not org.is_archived and org.email and org.email.lower() == recipient.email)
+    contact = db.get(Contact, recipient.contact_id) if recipient.contact_id else None
+    return bool(contact and contact.organization_id == recipient.organization_id and
+                not contact.organization.is_archived and contact.email and contact.email.lower() == recipient.email)
+
+
 def validate_campaign(db, campaign):
     rows = recipients(db, campaign)
     if not rows:
         raise HTTPException(422, 'Select at least one recipient')
     for recipient in rows:
         if not valid_address(recipient.email):
-            raise HTTPException(422, 'A selected contact has an invalid email address')
-        contact = db.get(Contact, recipient.contact_id) if recipient.contact_id else None
-        if not contact or contact.organization.is_archived or contact.email != recipient.email:
-            raise HTTPException(409, 'A selected contact changed or is unavailable. Edit and review the draft.')
+            raise HTTPException(422, 'A selected recipient has an invalid email address')
+        if not recipient_available(db, recipient):
+            raise HTTPException(409, 'A selected recipient changed or is unavailable. Edit and review the draft.')
         if suppressed(db, recipient.email):
             raise HTTPException(409, 'A selected recipient is suppressed. Remove them before approval.')
         for content in [dict(subject=campaign.subject, body=campaign.body), *campaign.steps]:

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -15,12 +15,12 @@ type Content = { subject: string; body: string; attachments?: Attachment[] }
 type Step = Content & { days: number }
 type Template = Content & { id: string; name: string; category: string; status: string; creator_id: string }
 type Message = Content & { id: string; status?: string; due_at?: string; created_at: string; accepted_at?: string; error?: string; step?: number }
-type Recipient = { opportunity_id?: string | null; id: string; contact_id: string; email: string; organization: string; organization_id: string; outcome: string; stopped: boolean; variables: Record<string, string>; outgoing: Message[]; incoming: Message[] }
+type Recipient = { opportunity_id?: string | null; id: string; contact_id: string | null; recipient_type: 'contact' | 'organization'; email: string; organization: string; organization_id: string; outcome: string; stopped: boolean; variables: Record<string, string>; outgoing: Message[]; incoming: Message[] }
 type Campaign = Content & { opportunity_id?: string | null; can_manage?: boolean; id: string; name: string; objective: string; description: string; owner: string; owner_id: string; status: string; version: number; steps: Step[]; recipient_count: number; sent: number; replies: number; queued: number; failed: number; pending_followups: number; recipients: Recipient[]; issue?: string; approvals: { id: string; decision: string; note: string; created_at: string }[] }
 type Contact = { id: string; full_name: string; job_title: string; email: string; recommended: boolean }
-type Org = { id: string; name: string; contacts: Contact[] }
+type Org = { id: string; name: string; email: string | null; contacts: Contact[] }
 type Preview = Content & { missing: string[] }
-const variables = ['contact_name', 'contact_position', 'company_name', 'industry', 'country', 'sender_name', 'sender_title', 'company_website']
+const variables = ['contact_name', 'contact_position', 'company_name', 'industry', 'country', 'sender_name', 'sender_title', 'company_website', 'ets.ntech']
 const selectClass = 'h-10 w-full rounded-md border bg-background px-3 text-sm'
 const date = (value?: string) => value ? new Date(value).toLocaleString() : '—'
 const label = (value: string) => value.replaceAll('_', ' ')
@@ -50,6 +50,34 @@ function Attachments({ items = [] }: { items?: Attachment[] }) {
 function ContentEditor({ value, onChange, onBusy }: { value: Content; onChange: (next: Content) => void; onBusy: (busy: boolean) => void }) {
   const [target, setTarget] = useState<'subject' | 'body'>('body')
   const [uploading, setUploading] = useState(false)
+  const subjectRef = useRef<HTMLInputElement>(null)
+  const bodyRef = useRef<HTMLTextAreaElement>(null)
+  const pendingCaret = useRef<{ target: 'subject' | 'body'; position: number; scrollTop: number } | null>(null)
+  useLayoutEffect(() => {
+    const caret = pendingCaret.current
+    if (!caret) return
+    const field = caret.target === 'subject' ? subjectRef.current : bodyRef.current
+    if (field) {
+      field.focus({ preventScroll: true })
+      field.setSelectionRange(caret.position, caret.position)
+      field.scrollTop = caret.scrollTop
+    }
+    pendingCaret.current = null
+  })
+  function insertVariable(variable: string) {
+    if (!variable) return
+    const field = target === 'subject' ? subjectRef.current : bodyRef.current
+    const start = field?.selectionStart ?? value[target].length
+    const end = field?.selectionEnd ?? start
+    const token = '{{' + variable + '}}'
+    const next = value[target].slice(0, start) + token + value[target].slice(end)
+    if (next.length > (target === 'subject' ? 500 : 50000)) {
+      toast.error('The variable would exceed the field length limit'); return
+    }
+    pendingCaret.current = { target, position: start + token.length, scrollTop: field?.scrollTop ?? 0 }
+    onChange({ ...value, [target]: next })
+  }
+
   async function upload(files: FileList | null) {
     if (!files?.length) return
     const selected = Array.from(files)
@@ -66,9 +94,9 @@ function ContentEditor({ value, onChange, onBusy }: { value: Content; onChange: 
   return <fieldset disabled={uploading} className="space-y-3">
     {uploading && <p role="status">Uploading files... Wait for the files to appear before saving.</p>}
     <div className="flex flex-wrap gap-2"><label className="text-xs">Insert into<select aria-label="Variable destination" className={selectClass} value={target} onChange={e => setTarget(e.target.value as 'subject' | 'body')}><option value="body">Body</option><option value="subject">Subject</option></select></label>
-      <label className="text-xs">Insert variable<select className={selectClass} value="" onChange={e => { if (e.target.value) onChange({ ...value, [target]: value[target] + '{{' + e.target.value + '}}' }) }}><option value="">Choose variable</option>{variables.map(v => <option key={v} value={v}>{label(v)}</option>)}</select></label></div>
-    <label className="block space-y-2 text-sm">Subject<Input required maxLength={500} value={value.subject} onChange={e => onChange({ ...value, subject: e.target.value })} /></label>
-    <label className="block space-y-2 text-sm">Message<Textarea required maxLength={50000} rows={7} value={value.body} onChange={e => onChange({ ...value, body: e.target.value })} /></label>
+      <label className="text-xs">Insert variable<select aria-label="Insert variable" className={selectClass} value="" onChange={e => insertVariable(e.target.value)}><option value="">Choose variable</option>{variables.map(v => <option key={v} value={v} disabled={v === 'ets.ntech' && target === 'subject'}>{label(v)}{v === 'ets.ntech' && target === 'subject' ? ' (message only)' : ''}</option>)}</select></label></div>
+    <label className="block space-y-2 text-sm">Subject<Input ref={subjectRef} onFocus={() => setTarget('subject')} required maxLength={500} value={value.subject} onChange={e => onChange({ ...value, subject: e.target.value })} /></label>
+    <label className="block space-y-2 text-sm">Message<Textarea ref={bodyRef} onFocus={() => setTarget('body')} required maxLength={50000} rows={7} value={value.body} onChange={e => onChange({ ...value, body: e.target.value })} /></label>
     <label className="block text-sm">Attach files<Input type="file" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.xlsx,.pptx,.txt,.csv" onChange={e => { void upload(e.target.files); e.target.value = '' }} /></label>
     <p className="text-xs text-muted-foreground">Images, PDF, Office documents, text or CSV. Up to 10 files; 5 MB each, 10 MB total per message. Images marked to show inside email appear below the message.</p>
     <Attachments items={value.attachments} />
@@ -153,15 +181,23 @@ function CampaignForm({ initial, preset }: { initial?: Campaign; preset?: Org })
   const navigate = useNavigate(), client = useQueryClient(), [params] = useSearchParams()
   const [uploadBusy, setUploadBusy] = useState(false)
   const opportunityId = initial?.opportunity_id || params.get('opportunity_id') || null
-  const [form, setForm] = useState({ name: initial?.name || '', objective: initial?.objective || 'Partnership', description: initial?.description || '', subject: initial?.subject || '', body: initial?.body || '', attachments: initial?.attachments || [] as Attachment[], steps: initial?.steps || [] as Step[], contact_ids: initial?.recipients.map(r => r.contact_id).filter(Boolean) || (preset?.contacts.length ? [(preset.contacts.find(c => c.recommended) || preset.contacts[0]).id] : []) as string[] })
+  const [form, setForm] = useState({ name: initial?.name || '', objective: initial?.objective || 'Partnership', description: initial?.description || '', subject: initial?.subject || '', body: initial?.body || '', attachments: initial?.attachments || [] as Attachment[], steps: initial?.steps || [] as Step[], contact_ids: initial?.recipients.flatMap(r => r.contact_id ? [r.contact_id] : []) || (preset?.contacts.length ? [(preset.contacts.find(c => c.recommended) || preset.contacts[0]).id] : []) as string[], organization_ids: initial?.recipients.filter(r => r.recipient_type === 'organization').map(r => r.organization_id) || [] as string[] })
   const [search, setSearch] = useState(''), [previewContact, setPreviewContact] = useState('')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [selectedOrgs, setSelectedOrgs] = useState<Org[]>(preset ? [preset] : [])
   const templates = useQuery({ queryKey: ['templates'], queryFn: () => api<Template[]>('/campaigns/templates') })
   const orgs = useQuery({ queryKey: ['campaign-contacts', search, opportunityId], queryFn: () => api<Org[]>(`/campaigns/contacts?q=${encodeURIComponent(search)}${opportunityId ? `&opportunity_id=${opportunityId}` : ""}`) })
-  const available = [...selectedOrgs, ...(orgs.data || []).filter(o => !selectedOrgs.some(s => s.id === o.id))]
-  const selectedContacts = available.flatMap(o => o.contacts).filter(c => form.contact_ids.includes(c.id))
-  const previewOptions = [...selectedContacts.map(c => ({ id: c.id, name: c.full_name })), ...(initial?.recipients || []).filter(r => form.contact_ids.includes(r.contact_id) && !selectedContacts.some(c => c.id === r.contact_id)).map(r => ({ id: r.contact_id, name: r.email }))]
+  const available = orgs.data || []
+  const knownOrgs = [...available, ...selectedOrgs.filter(o => !available.some(s => s.id === o.id))]
+  const selectedContacts = knownOrgs.flatMap(o => o.contacts).filter(c => form.contact_ids.includes(c.id))
+  const selected = (r: Recipient) => r.recipient_type === 'organization' ? form.organization_ids.includes(r.organization_id) : !!r.contact_id && form.contact_ids.includes(r.contact_id)
+  const previewOptions = [...selectedContacts.map(c => ({ id: `contact:${c.id}`, name: c.full_name })), ...knownOrgs.filter(o => form.organization_ids.includes(o.id)).map(o => ({ id: `organization:${o.id}`, name: `${o.name} - General email` }))]
+  for (const r of initial?.recipients || []) {
+    const key = r.recipient_type === 'organization' ? `organization:${r.organization_id}` : `contact:${r.contact_id}`
+    if (selected(r) && !previewOptions.some(o => o.id === key)) previewOptions.push({ id: key, name: r.email })
+  }
+  const recipientCount = form.contact_ids.length + form.organization_ids.length
+
   const save = useMutation({ mutationFn: async (action: string) => {
     const c = await send<Campaign>(initial ? `/campaigns/${initial.id}` : '/campaigns', { ...form, opportunity_id: opportunityId, version: initial?.version }, initial ? 'PUT' : 'POST')
     // Complete the transition before mounting detail, avoiding a concurrent draft fetch.
@@ -173,28 +209,24 @@ function CampaignForm({ initial, preset }: { initial?: Campaign; preset?: Org })
     }
     return c
   }, onSuccess: () => { void client.invalidateQueries({ queryKey: ['opportunities'] }); void client.invalidateQueries({ queryKey: ['campaigns'] }); void client.invalidateQueries({ queryKey: ['campaign'] }); toast.success('Campaign saved') }, onError: e => toast.error(e.message) })
-  const previewMutation = useMutation({ mutationFn: () => send<Preview>('/campaigns/preview', { subject: form.subject, body: form.body, contact_id: previewContact, opportunity_id: opportunityId }), onSuccess: setPreview, onError: e => toast.error(e.message) })
+  const previewMutation = useMutation({ mutationFn: () => send<Preview>('/campaigns/preview', { subject: form.subject, body: form.body, contact_id: previewContact.startsWith('contact:') ? previewContact.split(':')[1] : null, organization_id: previewContact.startsWith('organization:') ? previewContact.split(':')[1] : null, opportunity_id: opportunityId }), onSuccess: setPreview, onError: e => toast.error(e.message) })
   function chooseOrg(org: Org) {
-    if (selectedOrgs.some(o => o.id === org.id)) {
-      setSelectedOrgs(selectedOrgs.filter(o => o.id !== org.id)); setForm({ ...form, contact_ids: form.contact_ids.filter(id => !org.contacts.some(c => c.id === id)) })
-    } else {
-      setSelectedOrgs([...selectedOrgs, org]); const first = org.contacts.find(c => c.recommended) || org.contacts[0]
-      if (first) setForm({ ...form, contact_ids: [...new Set([...form.contact_ids, first.id])] })
-    }
+    setSelectedOrgs(prev => prev.some(o => o.id === org.id) ? prev : [...prev, org])
+    setForm({ ...form, organization_ids: form.organization_ids.includes(org.id) ? form.organization_ids.filter(id => id !== org.id) : [...form.organization_ids, org.id] })
   }
   return <><PageHeader title={initial ? 'Edit campaign' : 'Create campaign'} description="Choose recipients deliberately, personalize your message, and submit it for approval." />{opportunityId && <p className="mb-4 text-sm">Email for an opportunity. <Link className="text-primary underline" to={`/opportunities/${opportunityId}`}>Back to opportunity</Link></p>}<form onSubmit={e => { e.preventDefault(); if (!uploadBusy) save.mutate('save') }} className="space-y-5"><fieldset disabled={save.isPending || uploadBusy} className="space-y-5">
     <section className="panel space-y-4 p-5"><h2 className="font-semibold">1. Campaign details</h2><label className="block text-sm">Campaign name<Input required maxLength={150} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></label><label className="block text-sm">Objective<select className={selectClass} value={form.objective} onChange={e => setForm({ ...form, objective: e.target.value })}>{['Partnership', 'Customer Acquisition', 'General Outreach'].map(v => <option key={v}>{v}</option>)}</select></label><label className="block text-sm">Description<Textarea maxLength={5000} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label></section>
-    <section className="panel space-y-4 p-5"><h2 className="font-semibold">2. Recipients ({form.contact_ids.length} selected)</h2><p className="text-xs text-muted-foreground">Selecting an organization chooses one recommended contact. Select additional contacts only when appropriate.</p><Input aria-label="Search organizations" placeholder="Search existing organizations" value={search} onChange={e => setSearch(e.target.value)} />
+    <section className="panel space-y-4 p-5"><h2 className="font-semibold">2. Recipients ({recipientCount} selected)</h2><p className="text-xs text-muted-foreground">Select an organization to send to its general email. Contacts below can be selected separately.</p><Input aria-label="Search organizations" placeholder="Search existing organizations" value={search} onChange={e => setSearch(e.target.value)} />
       {orgs.error && <ErrorState error={orgs.error} />}{orgs.isPending && <p className="text-sm">Loading contacts…</p>}
-      {initial && <div className="flex flex-wrap gap-2">{initial.recipients.filter(r => form.contact_ids.includes(r.contact_id)).map(r => <Button key={r.id} type="button" variant="outline" size="sm" onClick={() => setForm({ ...form, contact_ids: form.contact_ids.filter(id => id !== r.contact_id) })}>Remove {r.email}</Button>)}</div>}
-      <div className="max-h-96 space-y-4 overflow-y-auto">{available.map(org => <div key={org.id} className="rounded-lg border p-3"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={selectedOrgs.some(o => o.id === org.id)} onChange={() => chooseOrg(org)} />{org.name}</label>{!org.contacts.length ? <p className="mt-2 text-xs">No contacts with email. <Link className="text-primary underline" to={`/organizations/${org.id}`}>Manage contacts</Link></p> : <div className="mt-3 space-y-2">{org.contacts.map(c => <label key={c.id} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={form.contact_ids.includes(c.id)} onChange={e => { setSelectedOrgs(prev => prev.some(o => o.id === org.id) ? prev : [...prev, org]); setForm({ ...form, contact_ids: e.target.checked ? [...new Set([...form.contact_ids, c.id])] : form.contact_ids.filter(id => id !== c.id) }) }} /><span className="min-w-0 break-words">{c.full_name} · {c.job_title || 'Position not provided'}<span className="block text-xs text-muted-foreground">{c.email}{c.recommended ? ' · Recommended' : ''}</span></span></label>)}</div>}</div>)}{!orgs.isPending && !available.length && <p className="text-sm">No organizations found. <Link to="/organizations" className="text-primary underline">Manage organizations</Link></p>}</div></section>
+      {initial && <div className="flex flex-wrap gap-2">{initial.recipients.filter(selected).map(r => <Button key={r.id} type="button" variant="outline" size="sm" onClick={() => setForm({ ...form, contact_ids: form.contact_ids.filter(id => id !== r.contact_id), organization_ids: r.recipient_type === 'organization' ? form.organization_ids.filter(id => id !== r.organization_id) : form.organization_ids })}>Remove {r.email}</Button>)}</div>}
+      <div aria-label="Recipient list" className="max-h-96 space-y-4 overflow-y-auto">{available.map(org => <div key={org.id} className="rounded-lg border p-3"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" disabled={!org.email} checked={form.organization_ids.includes(org.id)} onChange={() => chooseOrg(org)} />{org.name}</label><p className="mt-1 text-xs text-muted-foreground">{org.email ? `General email: ${org.email}` : 'No general email provided'}</p>{!org.contacts.length ? <p className="mt-2 text-xs">No contacts with email. <Link className="text-primary underline" to={`/organizations/${org.id}`}>Manage contacts</Link></p> : <div className="mt-3 space-y-2">{org.contacts.map(c => <label key={c.id} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={form.contact_ids.includes(c.id)} onChange={e => { setSelectedOrgs(prev => prev.some(o => o.id === org.id) ? prev : [...prev, org]); setForm({ ...form, contact_ids: e.target.checked ? [...new Set([...form.contact_ids, c.id])] : form.contact_ids.filter(id => id !== c.id) }) }} /><span className="min-w-0 break-words">{c.full_name} · {c.job_title || 'Position not provided'}<span className="block text-xs text-muted-foreground">{c.email}{c.recommended ? ' · Recommended' : ''}</span></span></label>)}</div>}</div>)}{!orgs.isPending && !available.length && <p className="text-sm">No organizations found. <Link to="/organizations" className="text-primary underline">Manage organizations</Link></p>}</div></section>
     <section className="panel space-y-4 p-5"><h2 className="font-semibold">3. Email content</h2>{templates.error && <ErrorState error={templates.error} />}<label className="block text-sm">Use template<select className={selectClass} defaultValue="" onChange={e => { const t = templates.data?.find(t => t.id === e.target.value); if (t) setForm({ ...form, subject: t.subject, body: t.body, attachments: t.attachments || [] }) }}><option value="">Choose a template (optional)</option>{templates.data?.filter(t => t.status === 'active').map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label><ContentEditor onBusy={setUploadBusy} value={form} onChange={v => { setForm({ ...form, ...v }); setPreview(null) }} />
       <div className="flex flex-wrap gap-3"><select aria-label="Preview recipient" className={selectClass} value={previewContact} onChange={e => { setPreviewContact(e.target.value); setPreview(null) }}><option value="">Select recipient for preview</option>{previewOptions.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><Button type="button" variant="outline" disabled={!previewContact || previewMutation.isPending || !form.subject || !form.body} onClick={() => previewMutation.mutate()}>Preview message</Button></div>{preview && <article className="rounded-lg border bg-muted/30 p-4"><h3 className="font-medium">{preview.subject}</h3><p className="mt-2 whitespace-pre-wrap text-sm">{preview.body}</p><Attachments items={form.attachments} />{preview.missing.length > 0 && <p role="alert" className="mt-3 text-sm text-red-700">Missing: {preview.missing.join(', ')}. Sending will be blocked.</p>}</article>}</section>
     <section className="panel space-y-4 p-5"><h2 className="font-semibold">4. Automatic follow-ups</h2><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.steps.length > 0} onChange={e => setForm({ ...form, steps: e.target.checked ? [{ days: 4, subject: '', body: '' }] : [] })} />Enable follow-ups when no response is received</label>
       {form.steps.map((step, i) => <div key={i} className="space-y-3 rounded-lg border p-4"><h3 className="font-medium">Follow-up {i + 1}</h3><label className="block text-sm">Days after the previous accepted message<Input required type="number" min={1} max={365} value={step.days} onChange={e => setForm({ ...form, steps: form.steps.map((s, n) => n === i ? { ...s, days: Number(e.target.value) } : s) })} /></label><ContentEditor onBusy={setUploadBusy} value={step} onChange={v => setForm({ ...form, steps: form.steps.map((s, n) => n === i ? { ...s, ...v } : s) })} /><Button type="button" variant="ghost" onClick={() => setForm({ ...form, steps: form.steps.filter((_, n) => n !== i) })}>Remove follow-up</Button></div>)}
       {form.steps.length > 0 && form.steps.length < 3 && <Button type="button" variant="outline" onClick={() => setForm({ ...form, steps: [...form.steps, { days: 7, subject: '', body: '' }] })}>Add follow-up</Button>}
       <p className="text-xs text-muted-foreground">{form.steps.length ? `Initial message → ${form.steps.map((s, i) => `Follow-up ${i + 1} after ${s.days} days`).join(' → ')}. Replies stop the sequence. Healthy incoming-mail synchronization is required.` : 'Only the initial message will be sent.'}</p></section>
-    <div className="flex flex-wrap gap-3"><Button type="submit" disabled={!form.contact_ids.length}>Save draft</Button><Button type="button" variant="outline" disabled={!form.contact_ids.length} onClick={() => save.mutate('review')}>Save & review</Button><Button type="button" variant="outline" disabled={!form.contact_ids.length} onClick={() => save.mutate('submit')}>Submit for approval</Button><Button asChild variant="ghost"><Link to="/campaigns">Back</Link></Button></div>
+    <div className="flex flex-wrap gap-3"><Button type="submit" disabled={!recipientCount}>Save draft</Button><Button type="button" variant="outline" disabled={!recipientCount} onClick={() => save.mutate('review')}>Save & review</Button><Button type="button" variant="outline" disabled={!recipientCount} onClick={() => save.mutate('submit')}>Submit for approval</Button><Button asChild variant="ghost"><Link to="/campaigns">Back</Link></Button></div>
   </fieldset></form></>
 }
 

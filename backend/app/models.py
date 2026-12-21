@@ -252,6 +252,7 @@ class EmailCampaign(Entity, Base):
 
 class CampaignRecipient(Entity, Base):
     __tablename__ = "campaign_recipients"
+    recipient_type: Mapped[str] = mapped_column(String(20), default="contact", server_default="contact")
     campaign_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("email_campaigns.id"), index=True)
     contact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("contacts.id", ondelete="SET NULL"), index=True)
     organization_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), index=True)

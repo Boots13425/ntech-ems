@@ -25,7 +25,7 @@ from app.services.opportunities import remind_tasks
 from app.models import (EmailConfiguration, EmailCampaign, CampaignRecipient, OutboundEmail, InboundEmail,
                         MailboxSyncState, CampaignWorkerState, Contact, AuditEvent, utcnow)
 from app.services.email_configuration import decrypt
-from app.services.campaigns import (suppressed, stop_recipient, suppress_address, queue_message, finish_campaign, valid_address)
+from app.services.campaigns import (suppressed, stop_recipient, suppress_address, queue_message, finish_campaign, valid_address, recipient_available)
 
 
 def mailbox_identity(config):
@@ -86,7 +86,7 @@ def ingest(db, raw, key, sender_email=None):
         suppress_address(db, recipient.email, 'Opt-out received by email')
     campaign = db.get(EmailCampaign, recipient.campaign_id)
     campaign_reply(db, campaign, recipient)
-    audit(db, None, 'campaign.reply_received', 'contact', recipient.contact_id, recipient.organization_id)
+    audit(db, None, 'campaign.reply_received', recipient.recipient_type, recipient.contact_id if recipient.recipient_type == 'contact' else recipient.organization_id, recipient.organization_id)
 
 
 def reply_folder(mailbox, config):
@@ -250,8 +250,7 @@ def process_one(db, config, transport=None, initial_only=False):
     for job in jobs:
         recipient = db.get(CampaignRecipient, job.recipient_id)
         campaign = db.get(EmailCampaign, recipient.campaign_id)
-        contact = db.get(Contact, recipient.contact_id) if recipient.contact_id else None
-        if recipient.stopped or not valid_address(recipient.email) or suppressed(db, recipient.email) or not contact or contact.organization.is_archived or contact.email != recipient.email:
+        if recipient.stopped or not valid_address(recipient.email) or suppressed(db, recipient.email) or not recipient_available(db, recipient):
             stop_recipient(db, recipient, 'do_not_follow_up'); db.commit(); continue
         if campaign.approved_version != campaign.version or config.sender_email != campaign.sender_email or config.sender_name != campaign.sender_name:
             campaign.status, campaign.issue = 'paused', 'Sender identity or approval changed. Review before further sending.'
@@ -269,7 +268,7 @@ def process_one(db, config, transport=None, initial_only=False):
             break
         parent = db.scalar(select(OutboundEmail).where(OutboundEmail.recipient_id == recipient.id, OutboundEmail.step == job.step-1)) if job.step else None
         job.status, job.attempts = 'sending', job.attempts + 1
-        audit(db, None, 'campaign.email_attempt', 'contact', recipient.contact_id, recipient.organization_id,
+        audit(db, None, 'campaign.email_attempt', recipient.recipient_type, recipient.contact_id if recipient.recipient_type == 'contact' else recipient.organization_id, recipient.organization_id,
               outbound_id=str(job.id), attempt=job.attempts)
         db.commit()  # Durable claim before any SMTP operation.
         status, error, retryable = transport(config, job, recipient, parent)
@@ -284,7 +283,7 @@ def process_one(db, config, transport=None, initial_only=False):
             job.status, job.due_at = 'queued', utcnow() + timedelta(minutes=5 * job.attempts)
         else:
             stop_recipient(db, recipient, 'requires_attention')
-        audit(db, None, 'campaign.email_' + status, 'contact', recipient.contact_id, recipient.organization_id,
+        audit(db, None, 'campaign.email_' + status, recipient.recipient_type, recipient.contact_id if recipient.recipient_type == 'contact' else recipient.organization_id, recipient.organization_id,
               outbound_id=str(job.id), attempt=job.attempts)
         opportunity_email_event(db, campaign, recipient, {
             'accepted': 'email accepted by mail server',

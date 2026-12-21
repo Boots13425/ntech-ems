@@ -141,28 +141,32 @@ def contacts(db: DB, actor: Actor, q: str = Query(default='', max_length=180), o
     else:
         query = scoped(select(Organization).where(Organization.name.icontains(q, autoescape=True)), actor)
     orgs = db.scalars(query.order_by(Organization.name).limit(50))
-    return [dict(id=o.id, name=o.name, contacts=[dict(id=c.id, full_name=c.full_name, job_title=c.job_title,
+    return [dict(id=o.id, name=o.name, email=o.email, contacts=[dict(id=c.id, full_name=c.full_name, job_title=c.job_title,
         email=c.email, recommended=c.is_primary or any(word in (c.job_title or '').lower() for word in ('director', 'manager', 'partnership', 'procurement', 'ceo')))
         for c in o.contacts if c.email]) for o in orgs]
 
 
 class PreviewInput(Content):
     opportunity_id: UUID | None = None
-    contact_id: UUID
+    contact_id: UUID | None = None
+    organization_id: UUID | None = None
 
 
 @router.post('/preview')
 def preview(data: PreviewInput, db: DB, actor: Actor):
-    contact = db.get(Contact, data.contact_id)
-    if not contact:
-        raise HTTPException(404, 'Contact not found')
+    if bool(data.contact_id) == bool(data.organization_id):
+        raise HTTPException(422, 'Select exactly one contact or organization')
+    contact = db.get(Contact, data.contact_id) if data.contact_id else None
+    org = contact.organization if contact else db.get(Organization, data.organization_id) if data.organization_id else None
+    if not org:
+        raise HTTPException(404, 'Recipient not found')
     if data.opportunity_id:
         opportunity = get_opportunity(db, actor, data.opportunity_id, write=True)
-        if contact.organization_id != opportunity.organization_id or contact.organization.is_archived:
-            raise HTTPException(403, 'Contact is outside this opportunity')
+        if org.id != opportunity.organization_id or org.is_archived:
+            raise HTTPException(403, 'Recipient is outside this opportunity')
     else:
-        get_organization(db, actor, contact.organization_id)
-    variables = variables_for(contact, actor)
+        get_organization(db, actor, org.id)
+    variables = variables_for(contact, actor, org)
     subject, sm = render(data.subject, variables)
     body, bm = render(data.body, variables)
     return dict(subject=subject, body=body, missing=sorted(set(sm + bm)), variables=VARIABLES)
@@ -220,6 +224,8 @@ def apply_campaign(db, actor, row, data):
         raise HTTPException(409, 'Reopen the opportunity before starting outreach')
     if len(set(data.contact_ids)) != len(data.contact_ids):
         raise HTTPException(422, 'Duplicate contacts are not allowed')
+    if len(set(data.organization_ids)) != len(data.organization_ids):
+        raise HTTPException(422, 'Duplicate organizations are not allowed')
     selected = []
     for id in data.contact_ids:
         contact = db.get(Contact, id)
@@ -230,22 +236,33 @@ def apply_campaign(db, actor, row, data):
                 raise HTTPException(403, 'Recipients must belong to the opportunity organization')
         else:
             get_organization(db, actor, contact.organization_id)
-        selected.append(contact)
-    if len({c.email.lower() for c in selected}) != len(selected):
-        raise HTTPException(422, 'Choose only one contact per email address')
+        selected.append((contact, contact.organization))
+    for id in data.organization_ids:
+        org = db.get(Organization, id)
+        if opportunity:
+            if not org or org.id != opportunity.organization_id or org.is_archived:
+                raise HTTPException(403, 'Recipients must belong to the opportunity organization')
+        else:
+            org = get_organization(db, actor, id)
+        if not org.email:
+            raise HTTPException(422, 'Select organizations with general email addresses')
+        selected.append((None, org))
+    if len({(c.email if c else o.email).lower() for c, o in selected}) != len(selected):
+        raise HTTPException(422, 'Choose only one recipient per email address')
     values = content_data(db, actor, data)
     values['opportunity_id'] = data.opportunity_id
     for key, value in values.items():
-        if key in ('contact_ids', 'version'):
+        if key in ('contact_ids', 'organization_ids', 'version'):
             continue
         setattr(row, key, value)
     row.status, row.approved_version = 'draft', None
     db.flush()
     db.execute(delete(CampaignRecipient).where(CampaignRecipient.campaign_id == row.id))
     owner = db.get(User, row.owner_id)
-    for contact in selected:
-        db.add(CampaignRecipient(campaign_id=row.id, contact_id=contact.id, organization_id=contact.organization_id,
-             email=contact.email.lower(), variables=variables_for(contact, owner)))
+    for contact, org in selected:
+        db.add(CampaignRecipient(campaign_id=row.id, contact_id=contact.id if contact else None, organization_id=org.id,
+             recipient_type='contact' if contact else 'organization',
+             email=(contact.email if contact else org.email).lower(), variables=variables_for(contact, owner, org)))
     audit(db, actor, 'campaign.saved', 'email_campaign', row.id)
 
 
@@ -367,6 +384,6 @@ def outcome(id: UUID, recipient_id: UUID, data: OutcomeInput, db: DB, actor: Act
         suppress_address(db, row.email, 'Manual do not contact', actor)
     else:
         stop_recipient(db, row, data.outcome)
-    audit(db, actor, 'campaign.recipient_outcome', 'contact', row.contact_id, row.organization_id, outcome=data.outcome)
+    audit(db, actor, 'campaign.recipient_outcome', row.recipient_type, row.contact_id if row.recipient_type == 'contact' else row.organization_id, row.organization_id, outcome=data.outcome)
     db.commit()
     return {'message': 'Outcome saved and pending follow-ups stopped'}

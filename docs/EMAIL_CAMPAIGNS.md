@@ -47,3 +47,22 @@ In a template, initial message or individual follow-up, use **Attach files**. Up
 ### Updating an installation
 
 Apply migration `0010_email_attachments` with `alembic upgrade head`, rebuild the frontend, and restart the API and any separately configured campaign worker. Existing messages receive empty attachment lists; existing records are retained. The Nginx template now permits 6 MB requests so a 5 MB upload reaches the API; apply that setting to the installed configuration, validate it with `nginx -t`, and reload Nginx. No new Python or JavaScript dependency is required.
+
+
+### General organization emails
+
+Select the organization checkbox to send to its general email. Contacts remain separate selections; selecting or clearing either does not change the other. Organizations without a general email have a disabled company checkbox. The recipient list keeps its order when selections change.
+
+General email recipients use the organization name for `contact_name`; `contact_position` is unavailable and blocks approval if used. Company and sender variables work as before. Duplicate email addresses across company/contact selections are rejected. Changed addresses, archived organizations, suppression, approvals, replies and follow-ups retain the same safeguards.
+
+Deploy with `alembic upgrade head` (revision `0011_organization_recipients`) before restarting the API and campaign worker. Existing recipients are retained as contact recipients, including historical deleted contacts; they are never converted to general email recipients.
+
+
+The `ets.ntech` message variable inserts this fixed two-line signature:
+
+```text
+Enterprise Network Technology (ETS.NTECH)
++237 2 22 31 93 96 | +237 6 58 26 45 63
+```
+
+Variable insertion follows the last focused subject or message field and inserts at its cursor, replacing selected text. The cursor returns immediately after the inserted variable. This works in templates, campaign messages and follow-ups. The multiline signature is available in messages only; email subjects must remain single-line.
