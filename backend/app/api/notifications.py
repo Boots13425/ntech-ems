@@ -31,6 +31,10 @@ def visible(actor):
         clauses.append(Notification.reviewer_only.is_(False))
     opportunity_paths = scope(select(literal('/opportunities/') + cast(Opportunity.id, String)), actor, assigned_only=True)
     clauses.append(or_(~Notification.kind.startswith('opportunity.'), Notification.path.in_(opportunity_paths)))
+    from app.models import Task
+    from app.services.tasks import scope as task_scope
+    task_paths = task_scope(select(literal('/tasks/') + cast(Task.id, String)), actor)
+    clauses.append(or_(~Notification.kind.startswith('task.'), Notification.path.in_(task_paths)))
     return clauses
 
 

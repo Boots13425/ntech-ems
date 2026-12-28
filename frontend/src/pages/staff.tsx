@@ -12,7 +12,7 @@ import { api, send } from '@/lib/api'
 import { initials } from '@/lib/utils'
 import type { Page, User } from '@/types'
 
-const responsibilities = ['Business Development', 'Partnership Management', 'Sales and Outreach', 'Project Operations']
+const responsibilities = ['Business Development', 'Partnership Management', 'Sales and Outreach', 'Project Operations', 'Task Coordination']
 type TemporaryCredential = User & { temporary_password: string }
 function TemporaryPasswordDialog({ created, reset = false, onClose }: { created: TemporaryCredential; reset?: boolean; onClose: () => void }) {
   const [error, setError] = useState('')

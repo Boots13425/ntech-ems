@@ -21,6 +21,7 @@ const groups = [
     { to: '/customers', title: 'Customers', icon: UsersRound, permission: 'customers.read' },
   ] },
   { label: 'Operations', items: [
+    { to: '/tasks', title: 'Task management', icon: FolderKanban, permission: 'tasks.read' },
     { to: '/staff', title: 'Staff management', icon: Users, permission: 'staff.read' },
     { to: '/campaigns', title: 'Email campaigns', icon: Mail, permission: 'campaigns.read' },
     { to: '/opportunities', title: 'Opportunities', icon: Target, permission: 'opportunities.read' },

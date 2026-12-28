@@ -1,5 +1,16 @@
 # Implementation status
 
+## Task and activity management — 28 December 2026
+
+- Implemented: central task dashboard/My tasks, existing organization/opportunity links, one owner and separate contributors, five statuses, notes/next actions, evidence, critical blockers, independent deadline approvals and retained history. Organization/opportunity detail pages offer direct task creation.
+- Security: backend action permissions and task/parent-record scope apply to lists, counts, mutations, downloads and notifications. Optional Task Coordination responsibility gives selected leads scoped management without cross-team access. Technical administration alone adds no business visibility.
+- Automation: existing private notification service and worker handle assignments, critical blockers, deadline requests/decisions, completion and deduplicated upcoming/overdue reminders.
+- Migration `0012_tasks` is additive. Five task tables reference existing records and attachment storage. It adds task permission defaults and an unassigned Task Coordination responsibility. Existing follow-ups remain unchanged. Review role defaults before production rollout.
+- Verification: 115 backend tests passed, including migration preservation/schema comparison, refused destructive rollback, scoped-lead isolation and attachment access revocation. TypeScript/production build, the task desktop/mobile workflow (including departure handover), and all three existing-app browser regression checks passed. Details are recorded in [Task management](TASKS.md).
+- Application database upgraded to `0012_tasks` on 28 December 2026 at the user's request. Alembic confirmed head and no pending schema operations. No application data reset was performed. Automated tests used a separate guarded database and temporary servers; application restart and real staff acceptance remain separate from migration verification.
+- Deferred by the user: project, Edmapra product and operational-activity links until their record registers exist. Daily reports, the central knowledge catalogue and Growth Lab are outside this phase. No antivirus service or new restore drill was introduced.
+- Setup, APIs, permission mapping, limits and rollback procedure: [Task and activity management](TASKS.md).
+
 ## Shared opportunity logbook - 18 November 2026
 
 - Implemented: dated meeting/call/proposal/agreement/progress entries with participants, outcomes, author, and recorded time; append-only corrections; paginated timeline with staff/automatic filters.

@@ -131,5 +131,6 @@ The restore drill creates a fresh recovery database and compares its migration r
 - [CEO email configuration](docs/EMAIL_CONFIGURATION.md)
 - [Private in-app notifications](docs/NOTIFICATIONS.md)
 - [Opportunities and follow-up tasks](docs/OPPORTUNITIES.md)
+- [Task and activity management](docs/TASKS.md)
 
-Matching, projects, and reports have explicit upcoming states. Campaigns, opportunities with follow-up tasks, and private in-app notifications are implemented. Partners/customers are filtered views of real organizations. No demo fixtures enter the application database.
+Matching, projects, and reports have explicit upcoming states. Campaigns, opportunities with follow-up tasks, central task management, and private in-app notifications are implemented. Central tasks support accountable ownership, contributors, evidence, progress history and deadline approvals. Partners/customers are filtered views of real organizations. Project, Edmapra product and operational-activity task links are deferred until those registers exist. No demo fixtures enter the application database.

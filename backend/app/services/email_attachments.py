@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.models import EmailAttachment, EmailTemplate, EmailCampaign
+from app.models import EmailAttachment, EmailTemplate, EmailCampaign, TaskEvidence
 
 MAX_FILE = 5 * 1024 * 1024
 MAX_TOTAL = 10 * 1024 * 1024
@@ -23,6 +23,9 @@ def metadata(row, inline=False):
 
 
 def accessible(db, actor, id):
+    # Task evidence must only be served through its parent task's access check.
+    if db.scalar(select(TaskEvidence.id).where(TaskEvidence.attachment_id == id)):
+        raise HTTPException(404, 'Attachment not found')
     row = db.get(EmailAttachment, id)
     if not row:
         raise HTTPException(404, 'Attachment not found')

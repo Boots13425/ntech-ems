@@ -22,6 +22,7 @@ from app.db.session import engine
 from app.core.security import audit
 from app.services.notifications import campaign_reply, opportunity_email_event
 from app.services.opportunities import remind_tasks
+from app.services.tasks import remind_tasks as remind_central_tasks
 from app.models import (EmailConfiguration, EmailCampaign, CampaignRecipient, OutboundEmail, InboundEmail,
                         MailboxSyncState, CampaignWorkerState, Contact, AuditEvent, utcnow)
 from app.services.email_configuration import decrypt
@@ -320,6 +321,7 @@ def tick():
                 db.commit()
                 try:
                     remind_tasks(db)
+                    remind_central_tasks(db)
                     db.commit()
                     config = db.get(EmailConfiguration, 1)
                     # Initial outreach should not wait for a large historical inbox scan.

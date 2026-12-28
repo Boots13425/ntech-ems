@@ -391,3 +391,79 @@ class OpportunityActivity(Entity, Base):
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     details: Mapped[dict] = mapped_column(JSONB, default=dict)
     __table_args__ = (Index('ix_opportunity_activity_timeline', 'opportunity_id', 'occurred_at', 'id'),)
+
+
+task_contributors = Table('task_contributors', Base.metadata,
+    Column('task_id', UUID(as_uuid=True), ForeignKey('tasks.id'), primary_key=True),
+    Column('user_id', UUID(as_uuid=True), ForeignKey('users.id'), primary_key=True))
+
+
+class Task(Entity, Base):
+    __tablename__ = 'tasks'
+    title: Mapped[str] = mapped_column(String(180))
+    description: Mapped[str] = mapped_column(Text)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'), index=True)
+    creator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'))
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('organizations.id'), index=True)
+    opportunity_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('opportunities.id'), index=True)
+    priority: Mapped[str] = mapped_column(String(12), default='Normal')
+    status: Mapped[str] = mapped_column(String(15), default='Planned', index=True)
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    original_due_date: Mapped[date] = mapped_column(Date)
+    due_date: Mapped[date] = mapped_column(Date, index=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str] = mapped_column(Text, default='')
+    reason: Mapped[str] = mapped_column(Text, default='')
+    next_action: Mapped[str] = mapped_column(Text, default='')
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    critical_blocker: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    due_notified: Mapped[bool] = mapped_column(Boolean, default=False)
+    overdue_notified: Mapped[bool] = mapped_column(Boolean, default=False)
+    owner: Mapped[User] = relationship(foreign_keys=[owner_id], lazy='selectin')
+    contributors: Mapped[list[User]] = relationship(secondary=task_contributors, lazy='selectin')
+    __table_args__ = (
+        CheckConstraint('(organization_id IS NOT NULL)::int + (opportunity_id IS NOT NULL)::int = 1', name='ck_task_link'),
+        CheckConstraint("status IN ('Planned','In Progress','Blocked','Completed','Cancelled')", name='ck_task_status'),
+        CheckConstraint("priority IN ('Low','Normal','High','Critical')", name='ck_task_priority'),
+        CheckConstraint('progress BETWEEN 0 AND 100', name='ck_task_progress'),
+        CheckConstraint("status NOT IN ('Blocked','Cancelled') OR length(trim(reason)) > 0", name='ck_task_reason'),
+        CheckConstraint("status != 'Completed' OR (completed_at IS NOT NULL AND length(trim(outcome)) > 0)", name='ck_task_completion'),
+    )
+
+
+class TaskActivity(Entity, Base):
+    __tablename__ = 'task_activities'
+    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('tasks.id'), index=True)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id'))
+    action: Mapped[str] = mapped_column(String(50))
+    details: Mapped[dict] = mapped_column(JSONB)
+    actor: Mapped[User | None] = relationship(lazy='selectin')
+    __table_args__ = (Index('ix_task_history', 'task_id', 'created_at', 'id'),)
+
+
+class TaskDeadline(Entity, Base):
+    __tablename__ = 'task_deadlines'
+    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('tasks.id'), index=True)
+    original_due_date: Mapped[date] = mapped_column(Date)
+    previous_due_date: Mapped[date] = mapped_column(Date)
+    requested_due_date: Mapped[date] = mapped_column(Date)
+    effective_due_date: Mapped[date | None] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(Text)
+    requester_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'))
+    approver_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id'))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision: Mapped[str] = mapped_column(String(12), default='Pending')
+    decision_note: Mapped[str] = mapped_column(Text, default='')
+    __table_args__ = (
+        CheckConstraint("decision IN ('Pending','Approved','Rejected')", name='ck_task_deadline_decision'),
+        Index('uq_task_pending_deadline', 'task_id', unique=True, postgresql_where=Column('decision', String) == 'Pending'),
+    )
+
+
+class TaskEvidence(Entity, Base):
+    __tablename__ = 'task_evidence'
+    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('tasks.id'), index=True)
+    attachment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('email_attachments.id'), unique=True)
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    attachment: Mapped[EmailAttachment] = relationship(lazy='selectin')

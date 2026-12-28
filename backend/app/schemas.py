@@ -64,14 +64,14 @@ class StaffCreate(Input):
     full_name: str = Field(min_length=2, max_length=150)
     email: EmailStr
     role: Literal["CEO", "Manager", "Staff"] = "Staff"
-    responsibilities: list[str] = Field(default_factory=list, max_length=4)
+    responsibilities: list[str] = Field(default_factory=list, max_length=5)
 
 
 class StaffUpdate(Input):
     full_name: str = Field(min_length=2, max_length=150)
     is_active: bool
     role: Literal["CEO", "Manager", "Staff"]
-    responsibilities: list[str] = Field(default_factory=list, max_length=4)
+    responsibilities: list[str] = Field(default_factory=list, max_length=5)
 
 
 class RolePermissions(Input):

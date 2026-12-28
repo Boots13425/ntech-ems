@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.models import Classification, Permission, Responsibility, Role, User
 
 PERMISSIONS = [
+    "tasks.read", "tasks.create", "tasks.assign", "tasks.update", "tasks.evidence", "tasks.deadline.approve", "tasks.all",
     "dashboard.read", "organizations.read", "organizations.create", "organizations.update", "organizations.all",
     "contacts.write", "partners.read", "customers.read", "staff.read", "staff.manage", "access.manage",
     "campaigns.read", "campaigns.launch", "opportunities.read", "projects.read", "reports.read", "finance.read", "audit.read",
@@ -11,9 +12,10 @@ PERMISSIONS = [
 ROLE_DEFAULTS = {
     "CEO": PERMISSIONS,
     "Manager": [p for p in PERMISSIONS if p not in {"access.manage", "staff.manage"}],
-    "Staff": ["dashboard.read", "campaigns.read", "opportunities.read"],
+    "Staff": ["dashboard.read", "campaigns.read", "opportunities.read", "tasks.read", "tasks.create", "tasks.update", "tasks.evidence"],
 }
 RESPONSIBILITY_DEFAULTS = {
+    "Task Coordination": ["tasks.read", "tasks.create", "tasks.assign", "tasks.update", "tasks.evidence", "tasks.deadline.approve"],
     "Business Development": ["organizations.read", "organizations.create", "organizations.update", "contacts.write", "customers.read", "opportunities.read"],
     "Partnership Management": ["organizations.read", "organizations.create", "organizations.update", "contacts.write", "partners.read"],
     "Sales and Outreach": ["organizations.read", "organizations.create", "organizations.update", "contacts.write", "customers.read", "campaigns.read", "opportunities.read"],
