@@ -21,6 +21,7 @@ const groups = [
     { to: '/customers', title: 'Customers', icon: UsersRound, permission: 'customers.read' },
   ] },
   { label: 'Operations', items: [
+    { to: '/daily-reports', title: 'Daily Reports', icon: FolderKanban, permission: 'daily_reports.read' },
     { to: '/tasks', title: 'Task management', icon: FolderKanban, permission: 'tasks.read' },
     { to: '/staff', title: 'Staff management', icon: Users, permission: 'staff.read' },
     { to: '/campaigns', title: 'Email campaigns', icon: Mail, permission: 'campaigns.read' },
@@ -32,7 +33,7 @@ const groups = [
 ]
 function Navigation({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
   const auth = useAuth()
-  return <nav aria-label="Main navigation" className="space-y-7 px-3">{groups.map(group => { const items = group.items.filter(item => auth.can(item.permission) && (item.to !== '/backups' || auth.user!.roles.includes('CEO'))); if (!items.length) return null; return <div key={group.label}>{!collapsed && <p className="mb-2.5 px-3 text-[9px] font-semibold tracking-[.17em] text-slate-500 uppercase">{group.label}</p>}<div className="space-y-1">{items.map(item => <NavLink key={item.to} to={item.to} end={item.to === '/'} onClick={onNavigate} title={collapsed ? item.title : undefined} className={({ isActive }) => cn('flex min-h-10 items-center gap-3 rounded-lg px-3 text-[12px] font-medium transition-colors', collapsed && 'justify-center px-0', isActive ? 'bg-[#294164] text-white shadow-sm' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><item.icon className="size-[17px] shrink-0" strokeWidth={1.7} />{!collapsed && item.title}</NavLink>)}</div></div> })}</nav>
+  return <nav aria-label="Main navigation" className="space-y-7 px-3">{groups.map(group => { const items = group.items.filter(item => auth.can(item.permission) && (item.to !== '/daily-reports' || !auth.user!.roles.includes('CEO')) && (item.to !== '/backups' || auth.user!.roles.includes('CEO'))); if (!items.length) return null; return <div key={group.label}>{!collapsed && <p className="mb-2.5 px-3 text-[9px] font-semibold tracking-[.17em] text-slate-500 uppercase">{group.label}</p>}<div className="space-y-1">{items.map(item => <NavLink key={item.to} to={item.to} end={item.to === '/'} onClick={onNavigate} title={collapsed ? item.title : undefined} className={({ isActive }) => cn('flex min-h-10 items-center gap-3 rounded-lg px-3 text-[12px] font-medium transition-colors', collapsed && 'justify-center px-0', isActive ? 'bg-[#294164] text-white shadow-sm' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><item.icon className="size-[17px] shrink-0" strokeWidth={1.7} />{!collapsed && item.title}</NavLink>)}</div></div> })}</nav>
 }
 export default function AppLayout() {
   const auth = useAuth()

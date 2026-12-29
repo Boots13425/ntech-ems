@@ -1,5 +1,14 @@
 # Implementation status
 
+## Daily Activity Reports employee interface - 29 December 2026
+
+- Added Operations > Daily Reports, the current/past-day editor and My Reporting History using the existing backend APIs and design components.
+- Supports all six sections, imported EMS activities, multiple manual items, explicit None today responses, draft saves, multiple uploads, links to authorised task evidence and a separate submission preview.
+- Returned reports display Manager feedback and allow explained corrections/resubmission. Submitted/accepted reports are read-only. Employee ownership, CEO route exclusion, version-conflict handling and unsaved-edit warnings apply.
+- TypeScript/production/PWA build passed. Daily-report backend tests: 11 passed. Real browser/API workflow passed on the isolated test database, including mobile form/history, documents, corrections, accepted locking, stale edits, own-report access and no duplicate tasks.
+- No new migration or application data changes. Work schedule/deadline remain unconfigured as requested. No Manager/CEO interface, PDF generation or report notification implementation. See [Daily Activity Reports](DAILY_REPORTS.md).
+
+
 ## Daily Activity Reports backend foundation — 29 December 2026
 
 - Added report sections, manual and idempotently imported employee activity entries, evidence associations and immutable revision/review history. Reports reference existing users, tasks, organizations and opportunities.

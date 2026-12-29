@@ -1,6 +1,6 @@
-# Daily Activity Reports — backend foundation
+# Daily Activity Reports
 
-This phase adds only database models, APIs, permissions and backend tests. It does not add frontend screens, PDF generation, notifications or management analytics. Existing authentication, MFA, CSRF protection, employee records and file storage are reused.
+The backend foundation provides database models, APIs, permissions and backend tests. The employee interface uses those existing APIs, authentication, MFA, CSRF protection, employee records and file storage. Manager/CEO interfaces, PDF generation, notifications and management analytics are outside the employee interface phase.
 
 ## Report workflow
 
@@ -117,3 +117,27 @@ Validation completed on 29 December 2026:
 - No frontend, PDF, notifications, analytics, production deployment or browser work was added. The shared file-validator extraction was covered by existing task/attachment regression tests.
 
 Outstanding configuration: management must supply the workweek, due time and any approved leave/holiday exceptions. Until then, reports remain usable but deadline/lateness/missing-obligation values are unknown. Project linking remains unavailable until a real project register exists. If the API is running without automatic reload, restart it to load the new routes. A manager's own report requires a different authorised manager for review; CEO access remains read-only.
+
+## Employee interface
+
+Open **Operations > Daily Reports** (`/daily-reports`) for today's report in Africa/Douala. Choose a previous date to record past work. Creation is explicit and imports available EMS activity; the unique employee/date constraint prevents duplicates. `/daily-reports/:id` opens a saved report. `/daily-reports/history` lists only the signed-in employee's reports with status/date filters and paginated feedback/history.
+
+The five required sections support notes, multiple manual items and an explicit **None today** response. Supporting documents are optional. Imported activities retain links to their original EMS records. Refresh imports subsequent activity without duplicating it; exclusions are retained in history and can be undone before saving. Manual pending work never creates tasks.
+
+Use **Save draft** throughout the day. Multiple uploads run sequentially and retain successfully saved files if a later upload fails. **Link existing EMS document** searches accessible task evidence, the existing document source supported by the backend. **Review before submission** saves and validates the draft, then opens a preview requiring a separate **Submit report** action.
+
+Returned reports display Manager feedback and require a correction explanation before editing. Submitted and accepted reports are read-only. The history page includes submission dates, Manager feedback and preserved submission/review snapshots. All timestamps are displayed in Africa/Douala. With no configured calendar the interface displays no guessed deadline or late flag.
+
+The interface checks employee ownership even for Managers who have broader backend read access. CEO accounts do not receive this employee interface. Server permissions remain authoritative. Version conflicts preserve local text and offer an explicit reload; browser close/reload and in-page link/date changes warn about unsaved edits. Drafts are saved to the server, not browser local storage.
+
+Interface files: `frontend/src/pages/daily-reports.tsx`, `frontend/src/features/daily-reports/types.ts`, `editor.tsx`, `report-view.tsx`, `document-picker.tsx`, route registration in `frontend/src/main.tsx`, and the Operations navigation in `frontend/src/layouts/app-layout.tsx`.
+
+Verification commands (from their respective directories):
+
+- Frontend: `npm.cmd run build` (TypeScript, production build and PWA).
+- Backend: `.\.venv\Scripts\python.exe scripts/check_e2e.py --daily-reports` (real browser/API checks against the guarded disposable `_test` database; temporary servers are stopped afterwards).
+- Backend: `.\.venv\Scripts\python.exe -m pytest tests/test_daily_reports.py -q`.
+
+No new database migration is required by the employee interface.
+
+Employee-interface validation on 29 December 2026: production/PWA build and typecheck passed; 11 daily-report backend tests passed; the browser/API workflow passed with desktop/mobile screenshots, multiple manual entries, None today, uploads and linked-file downloads, submission/correction/acceptance, history, duplicate prevention, ownership/CEO checks and stale edits retained after conflict. The test harness stopped its servers and cleaned only its isolated test records.
