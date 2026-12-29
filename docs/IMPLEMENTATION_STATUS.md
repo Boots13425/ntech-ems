@@ -1,5 +1,14 @@
 # Implementation status
 
+## Daily Activity Reports backend foundation — 29 December 2026
+
+- Added report sections, manual and idempotently imported employee activity entries, evidence associations and immutable revision/review history. Reports reference existing users, tasks, organizations and opportunities.
+- Implemented Draft → Submitted → Returned for correction / Accepted, employee-owned correction/resubmission, required section validation, preserved first/latest submission timestamps, late submission support, independent Manager review and CEO read-only access.
+- Added a minimal effective-dated calendar/approved-exception backend because no calendar/leave register existed. Per user instruction it remains unconfigured; no schedule, holidays, leave or deadlines were invented. Exempt dates do not create missing-report obligations.
+- Six additive tables and protection triggers in `0013_daily_reports`; migration applied to the application database, schema comparison clean, readiness handler returned 200. Application report/calendar tables remained empty after migration.
+- Full backend suite: 123 passed; expanded report suite: 11 passed, including three additional permission/timezone/migration cases. Existing task upload validation was extracted into a shared service and its regression tests passed.
+- No frontend interfaces, PDF generation, report notifications or management analytics added. Management calendar input and API restart where needed remain operational steps. See [Daily Activity Reports](DAILY_REPORTS.md) for endpoints, changed files, policy boundaries and verification details.
+
 ## Task and activity management — 28 December 2026
 
 - Implemented: central task dashboard/My tasks, existing organization/opportunity links, one owner and separate contributors, five statuses, notes/next actions, evidence, critical blockers, independent deadline approvals and retained history. Organization/opportunity detail pages offer direct task creation.

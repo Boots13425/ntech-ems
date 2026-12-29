@@ -1,10 +1,7 @@
 from datetime import timedelta
 from typing import Annotated, Literal
 from uuid import UUID
-from pathlib import Path
 from urllib.parse import quote
-from io import BytesIO
-from zipfile import ZipFile, BadZipFile
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import case, func, or_, select
@@ -13,7 +10,7 @@ from app.api.dependencies import DB, require
 from app.models import Task, TaskActivity, TaskDeadline, TaskEvidence, EmailAttachment, User, Organization, Opportunity, utcnow
 from app.task_schemas import CreateTask, Progress, Assignment, DeadlineRequest, DeadlineDecision, Status, Priority
 from app.services import tasks as service
-from app.services.email_attachments import MAX_FILE, TYPES
+from app.services.file_uploads import read_upload
 
 router = APIRouter(prefix='/tasks', tags=['Tasks'])
 Actor = Annotated[User, Depends(require('tasks.read'))]
@@ -228,40 +225,7 @@ async def upload(id: UUID, request: Request, db: DB, actor: Actor, name: str = Q
     row = service.get_task(db, actor, id, True)
     if row.status in ('Completed', 'Cancelled'):
         raise HTTPException(409, 'Upload evidence before closing the task')
-    if any(ord(c) < 32 for c in name) or '/' in name or '\\' in name:
-        raise HTTPException(422, 'Use a filename without paths or control characters')
-    extension = Path(name).suffix.lower()
-    content_type = TYPES.get(extension)
-    if not content_type:
-        raise HTTPException(422, 'Choose PDF, Office, text, CSV or a supported image')
-    data = bytearray()
-    async for chunk in request.stream():
-        if len(data) + len(chunk) > MAX_FILE:
-            raise HTTPException(413, 'Each file must be no larger than 5 MB')
-        data.extend(chunk)
-    if not data:
-        raise HTTPException(422, 'Empty files cannot be attached')
-    signatures = {'.pdf': data.startswith(b'%PDF-'), '.png': data.startswith(b'\x89PNG\r\n\x1a\n'),
-        '.jpg': data.startswith(b'\xff\xd8\xff'), '.jpeg': data.startswith(b'\xff\xd8\xff'),
-        '.gif': data[:6] in (b'GIF87a', b'GIF89a'), '.webp': data[:4] == b'RIFF' and data[8:12] == b'WEBP'}
-    if extension in signatures and not signatures[extension]:
-        raise HTTPException(422, 'File contents do not match the selected format')
-    if extension in ('.txt', '.csv'):
-        try:
-            data.decode('utf-8')
-        except UnicodeDecodeError:
-            raise HTTPException(422, 'Text and CSV files must use UTF-8') from None
-        if b'\x00' in data:
-            raise HTTPException(422, 'Binary files cannot be uploaded as text')
-    if extension in ('.docx', '.xlsx', '.pptx'):
-        try:
-            with ZipFile(BytesIO(data)) as archive:
-                names = archive.namelist()
-                prefix = {'.docx': 'word/', '.xlsx': 'xl/', '.pptx': 'ppt/'}[extension]
-                if '[Content_Types].xml' not in names or not any(n.startswith(prefix) for n in names) or any('vbaproject' in n.lower() for n in names):
-                    raise ValueError()
-        except (BadZipFile, ValueError):
-            raise HTTPException(422, 'Choose a valid Office file without macros') from None
+    content_type, data = await read_upload(request, name)
     size = db.scalar(select(func.coalesce(func.sum(TaskEvidence.size_bytes), 0)).where(TaskEvidence.task_id == id))
     if size + len(data) > 50 * 1024 * 1024:
         raise HTTPException(413, 'Task evidence is limited to 50 MB in total')

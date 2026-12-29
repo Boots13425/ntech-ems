@@ -1,8 +1,8 @@
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Table, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Column, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Table, Text, Time, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -467,3 +467,107 @@ class TaskEvidence(Entity, Base):
     attachment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('email_attachments.id'), unique=True)
     size_bytes: Mapped[int] = mapped_column(Integer)
     attachment: Mapped[EmailAttachment] = relationship(lazy='selectin')
+
+
+class ReportCalendar(Entity, Base):
+    __tablename__ = 'report_calendars'
+    effective_from: Mapped[date] = mapped_column(Date, unique=True)
+    weekdays: Mapped[list] = mapped_column(JSONB)
+    due_time: Mapped[time] = mapped_column(Time(timezone=False))
+    reason: Mapped[str] = mapped_column(Text)
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'))
+    __table_args__ = (CheckConstraint("jsonb_typeof(weekdays) = 'array' AND jsonb_array_length(weekdays) BETWEEN 1 AND 7", name='ck_report_calendar_weekdays'),)
+
+
+class ReportDayException(Entity, Base):
+    __tablename__ = 'report_day_exceptions'
+    employee_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id'), index=True)
+    start_date: Mapped[date] = mapped_column(Date, index=True)
+    end_date: Mapped[date] = mapped_column(Date)
+    kind: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str] = mapped_column(Text)
+    source_reference: Mapped[str] = mapped_column(String(500), default='')
+    recorded_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('users.id'))
+    revocation_reason: Mapped[str] = mapped_column(Text, default='')
+    __table_args__ = (
+        CheckConstraint('end_date >= start_date', name='ck_report_exception_dates'),
+        CheckConstraint("kind IN ('approved_leave','non_working','working')", name='ck_report_exception_kind'),
+        CheckConstraint("kind != 'approved_leave' OR (employee_id IS NOT NULL AND length(trim(source_reference)) > 0)", name='ck_report_leave_source'),
+    )
+
+
+class DailyReport(Entity, Base):
+    __tablename__ = 'daily_reports'
+    employee_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'), index=True)
+    working_date: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(25), default='Draft', index=True)
+    completed_work: Mapped[str] = mapped_column(Text, default='')
+    results_achieved: Mapped[str] = mapped_column(Text, default='')
+    pending_work: Mapped[str] = mapped_column(Text, default='')
+    blockers_decisions: Mapped[str] = mapped_column(Text, default='')
+    next_priorities: Mapped[str] = mapped_column(Text, default='')
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    first_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_working_date: Mapped[date | None] = mapped_column(Date)
+    calendar_context: Mapped[dict] = mapped_column(JSONB, default=dict)
+    employee: Mapped[User] = relationship(lazy='selectin')
+    __table_args__ = (
+        UniqueConstraint('employee_id', 'working_date', name='uq_daily_report_employee_date'),
+        CheckConstraint("status IN ('Draft','Submitted','Returned for correction','Accepted')", name='ck_daily_report_status'),
+        CheckConstraint('version > 0', name='ck_daily_report_version'),
+        CheckConstraint("status = 'Draft' OR (first_submitted_at IS NOT NULL AND last_submitted_at IS NOT NULL)", name='ck_daily_report_submission'),
+        CheckConstraint("(status = 'Accepted') = (accepted_at IS NOT NULL)", name='ck_daily_report_acceptance'),
+    )
+
+
+class DailyReportEntry(Entity, Base):
+    __tablename__ = 'daily_report_entries'
+    report_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('daily_reports.id'), index=True)
+    section: Mapped[str] = mapped_column(String(30))
+    text: Mapped[str] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('tasks.id'), index=True)
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('organizations.id'), index=True)
+    opportunity_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('opportunities.id'), index=True)
+    task_activity_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('task_activities.id'))
+    opportunity_activity_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('opportunity_activities.id'))
+    __table_args__ = (
+        CheckConstraint("section IN ('completed_work','results_achieved','pending_work','blockers_decisions','next_priorities')", name='ck_report_entry_section'),
+        CheckConstraint('num_nonnulls(task_id, organization_id, opportunity_id) <= 1', name='ck_report_entry_link'),
+        CheckConstraint('num_nonnulls(task_activity_id, opportunity_activity_id) <= 1', name='ck_report_entry_source'),
+        CheckConstraint('task_activity_id IS NULL OR task_id IS NOT NULL', name='ck_report_entry_task_source'),
+        CheckConstraint('opportunity_activity_id IS NULL OR opportunity_id IS NOT NULL', name='ck_report_entry_opportunity_source'),
+        CheckConstraint('length(trim(text)) > 0', name='ck_report_entry_text'),
+        UniqueConstraint('report_id', 'task_activity_id', name='uq_report_task_activity'),
+        UniqueConstraint('report_id', 'opportunity_activity_id', name='uq_report_opportunity_activity'),
+    )
+
+
+class DailyReportDocument(Entity, Base):
+    __tablename__ = 'daily_report_documents'
+    report_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('daily_reports.id'), index=True)
+    attachment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('email_attachments.id'), index=True)
+    task_evidence_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey('task_evidence.id'))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    added_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'))
+    attachment: Mapped[EmailAttachment] = relationship(lazy='selectin')
+    __table_args__ = (UniqueConstraint('report_id', 'attachment_id', name='uq_report_document'),
+                     CheckConstraint('size_bytes > 0', name='ck_report_document_size'))
+
+
+class DailyReportHistory(Entity, Base):
+    __tablename__ = 'daily_report_history'
+    report_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('daily_reports.id'), index=True)
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey('users.id'))
+    action: Mapped[str] = mapped_column(String(40))
+    reason: Mapped[str] = mapped_column(Text, default='')
+    report_version: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+    actor: Mapped[User] = relationship(lazy='selectin')
+    __table_args__ = (UniqueConstraint('report_id', 'report_version', name='uq_report_history_version'),
+                     Index('ix_report_history_time', 'report_id', 'created_at', 'id'))

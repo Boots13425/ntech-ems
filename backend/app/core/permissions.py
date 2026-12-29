@@ -4,15 +4,16 @@ from sqlalchemy.orm import Session
 from app.models import Classification, Permission, Responsibility, Role, User
 
 PERMISSIONS = [
+    "daily_reports.read", "daily_reports.write", "daily_reports.review", "daily_reports.all", "daily_reports.calendar",
     "tasks.read", "tasks.create", "tasks.assign", "tasks.update", "tasks.evidence", "tasks.deadline.approve", "tasks.all",
     "dashboard.read", "organizations.read", "organizations.create", "organizations.update", "organizations.all",
     "contacts.write", "partners.read", "customers.read", "staff.read", "staff.manage", "access.manage",
     "campaigns.read", "campaigns.launch", "opportunities.read", "projects.read", "reports.read", "finance.read", "audit.read",
 ]
 ROLE_DEFAULTS = {
-    "CEO": PERMISSIONS,
+    "CEO": [p for p in PERMISSIONS if p not in {"daily_reports.write", "daily_reports.review", "daily_reports.calendar"}],
     "Manager": [p for p in PERMISSIONS if p not in {"access.manage", "staff.manage"}],
-    "Staff": ["dashboard.read", "campaigns.read", "opportunities.read", "tasks.read", "tasks.create", "tasks.update", "tasks.evidence"],
+    "Staff": ["dashboard.read", "campaigns.read", "opportunities.read", "tasks.read", "tasks.create", "tasks.update", "tasks.evidence", "daily_reports.read", "daily_reports.write"],
 }
 RESPONSIBILITY_DEFAULTS = {
     "Task Coordination": ["tasks.read", "tasks.create", "tasks.assign", "tasks.update", "tasks.evidence", "tasks.deadline.approve"],
